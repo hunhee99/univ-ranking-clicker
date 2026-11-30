@@ -10,6 +10,7 @@ import { SchoolBadge } from './MapParts';
 export interface WorkspacePin {
   school: SchoolView;
   point: Point;
+  highlighted: boolean;
 }
 
 const boxCenter = (box: MapPinRect): Point => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
@@ -51,14 +52,16 @@ export function WorkspaceMapPins({ pins, hint, selectedId, onSelect }: {
     const fit = () => {
       const { width, height, left, top } = layer.getBoundingClientRect();
       if (width === 0 || height === 0) return;
-      const size = { width, height };
+      // Use unanimated scene coordinates even when selection/search re-renders during a zoom.
+      const scale = area.hasAttribute('data-map-scene') ? parseFloat(getComputedStyle(area).scale) || 1 : 1;
+      const size = { width: width / scale, height: height / scale };
       const sizeOf = (node: HTMLElement) => {
         const rect = node.getBoundingClientRect();
-        return { width: rect.width, height: rect.height };
+        return { width: rect.width / scale, height: rect.height / scale };
       };
       const avoid = obstacles.map(node => {
         const rect = node.getBoundingClientRect();
-        return { x: rect.left - left, y: rect.top - top, width: rect.width, height: rect.height };
+        return { x: (rect.left - left) / scale, y: (rect.top - top) / scale, width: rect.width / scale, height: rect.height / scale };
       });
       const geometries = pins.flatMap(({ school, point }, i) => {
         const rank = ranksById.get(school.id);
@@ -91,10 +94,10 @@ export function WorkspaceMapPins({ pins, hint, selectedId, onSelect }: {
     return () => document.removeEventListener('keydown', dismiss);
   }, [showingName]);
   return <div ref={ref} className="game-map-pins" data-map-pins>
-    {pins.map(({ school, point }) => {
+    {pins.map(({ school, point, highlighted }) => {
       const layout = placed?.get(school.id);
       const logoPosition = layout ? position(layout.logo) : pinCenter(point);
-      return <button key={school.id} type="button" data-school-id={school.id} data-top-rank={school.isTop3 ? school.rank : undefined}
+      return <button key={school.id} type="button" data-school-id={school.id} data-top-rank={highlighted ? school.rank : undefined}
           data-own-school={school.isMySchool || undefined} data-no-touch44
           aria-label={`${school.name} 전국 ${school.rank}위`} aria-pressed={selectedId === school.id}
           className="game-map-pin" style={logoPosition}
@@ -104,12 +107,12 @@ export function WorkspaceMapPins({ pins, hint, selectedId, onSelect }: {
           onPointerLeave={() => setHovered(undefined)}
           onClick={() => { soundManager.playTabSound(); onSelect(school.id); }}>
           <SchoolBadge school={school} className="game-map-pin-logo" />
-          {school.isTop3 && <span className="game-map-pin-medal" aria-hidden="true">{school.rank}</span>}
-          {school.isTop3 && <span className="game-map-pin-rank" data-pin-id={school.id} style={platePosition(layout?.rank, layout?.logo)}>
+          {highlighted && <span className="game-map-pin-medal" aria-hidden="true">{school.rank}</span>}
+          {highlighted && <span className="game-map-pin-rank" data-pin-id={school.id} style={platePosition(layout?.rank, layout?.logo)}>
             <strong>{school.rank}위</strong>
             <span className="font-mono">{school.score.toLocaleString('ko-KR')}</span>
           </span>}
-          <span className="game-map-pin-name" data-pin-id={school.id} data-priority={school.isTop3 || school.isMySchool || selectedId === school.id}
+          <span className="game-map-pin-name" data-pin-id={school.id} data-priority={highlighted || school.isMySchool || selectedId === school.id}
             style={platePosition(layout?.label, layout?.logo)}>{school.shortName}</span>
         </button>;
     })}

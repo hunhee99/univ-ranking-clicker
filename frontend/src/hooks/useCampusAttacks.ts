@@ -10,6 +10,7 @@ import { selectByMode } from '../api/mode';
 import { universityKeys, type UniversityDetail } from '../api/universities';
 import { userKeys, useMyInfo, type MyInfo } from '../api/users';
 import { createClickBatcher, type ClickBatchSnapshot, type TapPoints } from '../utils/clickBatcher';
+import { activityHubFor } from '../utils/universityActivity';
 import type { TapOutcome } from '../types';
 import type { ClickUpgradeGate } from './useCampusClicks';
 
@@ -107,7 +108,7 @@ export function useApiCampusAttacks(beginAction: ClickUpgradeGate['beginUpgrade'
         setSnapshot(next);
         if (next.pendingClicks === 0) unlock();
       },
-      async onAccepted(response) {
+      async onAccepted(response, _pendingScore, { request, sentAt }) {
         // Polling started before this attack must not overwrite the accepted score with an older response.
         const key = universityKeys.detail(response.targetUniversity.id, userId);
         await Promise.all([
@@ -124,6 +125,14 @@ export function useApiCampusAttacks(beginAction: ClickUpgradeGate['beginUpgrade'
             : { ...current, totalAttackScore: response.myAttackScore });
         setResult(response);
         setNotice(null);
+        // The target's previous second comes with the answer, so the visit poll skips its own request for now.
+        // This batch is in the current second on the server: record it only after reporting the previous one.
+        const activity = activityHubFor(client);
+        activity.report(response.targetUniversity.id, {
+          second: response.second, clicks: response.schoolClicksLastSecond,
+          attacks: response.schoolAttacksLastSecond, assists: response.schoolAssistsLastSecond,
+        });
+        activity.recordOwn(response.targetUniversity.id, response.kind, request.clickCount, sentAt);
       },
     });
     queue.current = controller;

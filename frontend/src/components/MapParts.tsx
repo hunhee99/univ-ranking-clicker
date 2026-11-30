@@ -1,8 +1,8 @@
 // Shared chrome for the national and 충청 map phones: status bar, search + region chips, school list sheet
 // and school markers. Plan: docs/261108-1930-m1_school_map_data_plan.md 4-2, 4-3.
 import type { SchoolId } from '../data/schoolIds.ts';
-import React, { useLayoutEffect, useRef, useState } from 'react';
-import { Search, Crown, X, ChevronUp, ChevronDown } from 'lucide-react';
+import React, { useId, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { Search, Crown, X, ChevronUp, ChevronDown, ZoomIn } from 'lucide-react';
 import { soundManager } from '../utils/sound';
 import { BottomNav, type NavTab } from './BottomNav';
 import { PhoneShell } from './PhoneShell';
@@ -10,13 +10,6 @@ import { ImageFallback, SharedImage } from './SharedImage.tsx';
 import { SCHOOL_LOGO_ASSETS } from '../data/schoolLogos.ts';
 import { MAP_DESIGN_FRAME_PX, MAP_REGIONS, mapLayerFit, type MapRegion } from '../data/schoolMapLayout.ts';
 import type { SchoolView } from '../data/schoolDirectory.ts';
-
-/**
- * Map area height (T2, user decision 2026-11-10): fills the space the header and list sheet leave, kept between the
- * tallest and widest aspects in MAP_AREAS_PX (466/382 to 466/336), where the marker checks prove nothing is cropped.
- * `100cqw` is the width of MapScrollBody, the container.
- */
-export const MAP_AREA_HEIGHT = 'flex-1 min-h-[calc(100cqw*466/382)] max-h-[calc(100cqw*466/336)]';
 
 /**
  * Search header and map. On a phone too short for both (full-screen mode), this column scrolls instead of the map
@@ -60,31 +53,23 @@ export function MapLayer({ children }: { children: React.ReactNode }) {
   );
 }
 
-export interface MapControlsProps {
-  schools: readonly SchoolView[];
-  query: string;
+export interface MapSceneProps {
+  regionSchools: readonly SchoolView[];
   selectedSchoolId?: SchoolId;
-  onRegionChange: (region: MapRegion) => void;
-  onQueryChange: (query: string) => void;
   onSelectSchool: (schoolId: SchoolId) => void;
-  onNavigateTab?: (tab: NavTab) => void;
-  /** In the workspace, the preview and visit action sit above the scrollable map and list. */
-  preview?: React.ReactNode;
-  renderPanelList?: (schools: readonly SchoolView[]) => React.ReactNode;
+  embedded: boolean;
 }
 
-/** Compact status shown beside the workspace search input while searching. */
+/** Compact result status while searching the workspace map. */
 export function formatWorkspaceSearchStatus(workspace: boolean, query: string, count: number): string | undefined {
   if (!workspace || query.trim().length === 0) return undefined;
   return count > 0 ? `${count}개교` : '검색 결과 없음';
 }
 
-export function MapFrame({ preview, search, list, children }: {
-  preview?: React.ReactNode; search: React.ReactNode; list: React.ReactNode; searching?: boolean; children: React.ReactNode;
+export function MapFrame({ embedded, search, list, children }: {
+  embedded: boolean; search: React.ReactNode; list: React.ReactNode; children: React.ReactNode;
 }) {
-  const embedded = preview !== undefined;
   return <PhoneShell embedded={embedded} background="bg-[#38bdf8]" className="game-map-frame justify-between">
-    {preview}
     <MapScrollBody>
       {search}
       {children}
@@ -94,30 +79,74 @@ export function MapFrame({ preview, search, list, children }: {
   </PhoneShell>;
 }
 
+interface MapRegionPicker {
+  expanded: boolean;
+  onToggle: () => void;
+  toggleRef: Ref<HTMLButtonElement>;
+}
+
+function LegacyMapBadge({ region }: { region: MapRegion }) {
+  return <div className="bg-[#facc15] border-2 border-[#261608] px-2 py-1 flex items-center gap-1 shadow-[1px_1px_0px_#261608] shrink-0">
+    {region === '전체' ? <span className="w-2 h-2 bg-[#e11d48] border border-[#261608]" /> : <ZoomIn className="w-3 h-3 text-[#261608]" />}
+    <span className="font-pixel text-[10px] font-black text-[#261608]">{region === '전체' ? '전국 지도' : `${region} 확대`}</span>
+  </div>;
+}
+
+function MapRegionChips({ region, onRegionChange, disclosure }: {
+  region: MapRegion; onRegionChange: (region: MapRegion) => void; disclosure?: { id: string; expanded: boolean };
+}) {
+  return <fieldset id={disclosure?.id} hidden={disclosure?.expanded === false} aria-label="권역 선택"
+    className={`game-map-regions min-w-0 ${disclosure ? 'game-map-regions--disclosure' : 'flex items-center gap-2 overflow-x-auto px-1 py-2.5 -mt-2.5 scrollbar-none'}`}>
+    {MAP_REGIONS.map((item) => {
+      const isActive = item === region;
+      return <button type="button" key={item} aria-pressed={isActive}
+        onClick={() => { soundManager.playTabSound(); onRegionChange(item); }}
+        className={`pixel-plaque px-2 py-0.5 text-[9px] font-pixel font-bold whitespace-nowrap cursor-pointer transition-transform ${
+          isActive ? 'plaque-yellow' : 'plaque-parchment text-[#8b5327]'
+        }`}>
+        {item}
+      </button>;
+    })}
+  </fieldset>;
+}
+
+export function MapSearchStatus({ text }: { text: string }) {
+  return <span role="status" data-testid="map-search-status"
+    className="game-map-search-status bg-[#faecc7] border-2 border-[#261608] px-2 py-1 font-pixel text-[10px] font-bold text-[#261608] shadow-[1px_1px_0px_#261608] shrink-0 whitespace-nowrap">
+    {text}
+  </span>;
+}
+
 export function MapSearchHeader({
   region,
   query,
   placeholder,
-  badge,
   searchStatus,
+  selectionNotice,
+  regionPicker,
   onRegionChange,
   onQueryChange,
 }: {
   region: MapRegion;
   query: string;
   placeholder: string;
-  badge: React.ReactNode;
-  /** Compact inline status shown beside the search input while searching on PC workspace. */
+  /** Result count shown on the PC workspace while searching. */
   searchStatus?: string;
+  selectionNotice?: string;
+  regionPicker?: MapRegionPicker;
   onRegionChange: (region: MapRegion) => void;
   onQueryChange: (query: string) => void;
 }) {
+  const regionListId = useId();
+  const currentRegionId = useId();
+
   return (
-    <div className="w-full bg-[#fdf5df] border-b-3 border-[#261608] p-2 flex flex-col gap-2.5 shrink-0 z-30 shadow-[0_2px_0px_#261608]">
+    <div className={`w-full bg-[#fdf5df] border-b-3 border-[#261608] p-2 flex flex-col shrink-0 z-30 shadow-[0_2px_0px_#261608] ${regionPicker ? 'game-map-service-search gap-1' : 'gap-2.5'}`}>
+      {regionPicker && <span id={currentRegionId} className="sr-only">현재 권역: {region}</span>}
       <div className="flex items-center gap-1.5">
         {/* Border drawn as inset shadows so the box stays as tall as the 44px input (T44-D3). */}
         <div data-testid="map-search-box" className="flex-1 min-w-0 bg-[#ffffff] shadow-[inset_0_0_0_2px_#261608,inset_3px_3px_0px_#261608] px-2.5 flex items-center gap-1.5">
-          <Search className="w-3.5 h-3.5 text-[#8b5327] shrink-0" />
+          <Search className="w-3.5 h-3.5 text-[#8b5327] shrink-0" aria-hidden="true" />
           <input
             type="text"
             value={query}
@@ -137,40 +166,25 @@ export function MapSearchHeader({
             </button>
           )}
         </div>
-        {searchStatus ? (
-          <span
-            role="status"
-            data-testid="map-search-status"
-            className="game-map-search-status bg-[#faecc7] border-2 border-[#261608] px-2 py-1 font-pixel text-[10px] font-bold text-[#261608] shadow-[1px_1px_0px_#261608] shrink-0 whitespace-nowrap"
-          >
-            {searchStatus}
-          </span>
-        ) : badge}
+        {regionPicker ? <button type="button" ref={regionPicker.toggleRef} aria-expanded={regionPicker.expanded}
+          aria-controls={regionListId} aria-describedby={currentRegionId}
+          className="game-map-region-toggle pixel-plaque plaque-yellow"
+          onClick={() => { soundManager.playTabSound(); regionPicker.onToggle(); }}>
+          {regionPicker.expanded ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
+          {regionPicker.expanded ? '지방 숨기기' : '지방 선택하기'}
+        </button> : searchStatus ? <MapSearchStatus text={searchStatus} /> : <LegacyMapBadge region={region} />}
       </div>
 
-      <fieldset className="game-map-regions flex min-w-0 items-center gap-2 overflow-x-auto px-1 py-2.5 -mt-2.5 scrollbar-none" aria-label="권역 선택">
-        {MAP_REGIONS.map((item) => {
-          const isActive = item === region;
-          return (
-            <button
-              type="button"
-              key={item}
-              aria-pressed={isActive}
-              onClick={() => {
-                soundManager.playTabSound();
-                onRegionChange(item);
-              }}
-              className={`pixel-plaque px-2 py-0.5 text-[9px] font-pixel font-bold whitespace-nowrap cursor-pointer transition-transform ${
-                isActive ? 'plaque-yellow' : 'plaque-parchment text-[#8b5327]'
-              }`}
-            >
-              {item}
-            </button>
-          );
-        })}
-      </fieldset>
+      {!regionPicker && selectionNotice !== undefined && <p role="status" className="game-map-search-notice">{selectionNotice}</p>}
+      <MapRegionChips region={region} onRegionChange={onRegionChange}
+        disclosure={regionPicker ? { id: regionListId, expanded: regionPicker.expanded } : undefined} />
     </div>
   );
+}
+
+/** Preserve the original order and omit only an immediately repeated place name. */
+export function formatMapSchoolLocation({ region, city }: Pick<SchoolView, 'region' | 'city'>): string {
+  return region === city ? region : `${region} · ${city}`;
 }
 
 export function SchoolBadge({ school, className }: { school: SchoolView; className: string }) {
@@ -204,6 +218,7 @@ export function SchoolMarker({
   school,
   style,
   selected,
+  highlighted,
   large = false,
   labelOffset,
   onSelect,
@@ -211,28 +226,36 @@ export function SchoolMarker({
   school: SchoolView;
   style: React.CSSProperties;
   selected: boolean;
+  highlighted: boolean;
   large?: boolean;
   labelOffset?: { dx: number; dy: number };
   onSelect: (schoolId: SchoolId) => void;
 }) {
+  const zIndex = highlighted ? 35 : 20;
+  const markerZIndex = selected && !highlighted ? 30 : zIndex;
+  let labelBackground = 'bg-[#fdf5df]/95';
+  if (selected) labelBackground = 'bg-[#ffffff]';
+  if (highlighted) labelBackground = 'bg-[#fef08a]';
+  if (school.isMySchool) labelBackground = 'bg-[#fecdd3]';
   return (
     <button
       type="button"
       aria-label={`${school.name} 전국 ${school.rank}위`}
       aria-pressed={selected}
       data-school-id={school.id}
+      data-top-rank={highlighted ? school.rank : undefined}
       data-no-touch44
       onClick={() => {
         soundManager.playTabSound();
         onSelect(school.id);
       }}
       className="absolute cursor-pointer group"
-      style={{ ...style, zIndex: school.isTop3 ? 35 : selected ? 30 : 20 }}
+      style={{ ...style, zIndex: markerZIndex }}
     >
-      {school.isTop3 && <RankRibbon school={school} />}
+      {highlighted && <RankRibbon school={school} />}
 
       {labelOffset && (
-        <svg
+        <svg aria-hidden="true"
           className="absolute pointer-events-none"
           style={{ width: '24px', height: '24px', left: `${labelOffset.dx < 0 ? labelOffset.dx : 0}px`, top: '18px' }}
         >
@@ -257,7 +280,7 @@ export function SchoolMarker({
       >
         <div
           className={`mt-0.5 px-1 py-0.2 border border-[#261608] text-[8px] font-pixel font-bold text-center whitespace-nowrap shadow-[1px_1px_0px_#261608] text-[#261608] ${
-            school.isMySchool ? 'bg-[#fecdd3]' : school.isTop3 ? 'bg-[#fef08a]' : selected ? 'bg-[#ffffff]' : 'bg-[#fdf5df]/95'
+            labelBackground
           }`}
         >
           {school.shortName}
@@ -275,6 +298,7 @@ export function SchoolListSheet({
   onQueryChange,
   onSelectSchool,
   onNavigateTab = () => {},
+  serviceLayout = false,
 }: {
   title: string;
   schools: readonly SchoolView[];
@@ -283,6 +307,7 @@ export function SchoolListSheet({
   onQueryChange: (query: string) => void;
   onSelectSchool: (schoolId: SchoolId) => void;
   onNavigateTab?: (tab: NavTab) => void;
+  serviceLayout?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const select = (schoolId: SchoolId) => {
@@ -340,30 +365,24 @@ export function SchoolListSheet({
         )}
         {schools.map((school) => {
           const selected = school.id === selectedSchoolId;
+          let rowStyle = 'bg-[#ffffff] border-[#261608]/40 hover:bg-[#fffbeb]';
+          if (school.isMySchool) rowStyle = 'bg-[#faecc7]/90 border-[#facc15]';
+          if (selected) rowStyle = 'bg-[#fef08a] border-[#261608] shadow-[1px_1px_0px_#261608]';
+          const rankColors: Record<number, string> = { 1: 'text-[#eab308]', 2: 'text-[#94a3b8]', 3: 'text-[#b45309]' };
           return (
             <li
               key={school.id}
               data-school-id={school.id}
               onClick={() => select(school.id)}
-              className={`p-1.5 border-2 flex items-center justify-between gap-1.5 transition-colors cursor-pointer ${
-                selected
-                  ? 'bg-[#fef08a] border-[#261608] shadow-[1px_1px_0px_#261608]'
-                  : school.isMySchool
-                  ? 'bg-[#faecc7]/90 border-[#facc15]'
-                  : 'bg-[#ffffff] border-[#261608]/40 hover:bg-[#fffbeb]'
-              }`}
+              onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); select(school.id); } }}
+              tabIndex={0}
+              className={`p-1.5 border-2 flex items-center justify-between gap-1.5 transition-colors cursor-pointer ${rowStyle}`}
             >
               <div className="flex items-center gap-1.5 min-w-0">
                 <div className="w-5 text-center shrink-0">
                   <span
                     className={`font-press-start text-[8px] font-black ${
-                      school.rank === 1
-                        ? 'text-[#eab308]'
-                        : school.rank === 2
-                        ? 'text-[#94a3b8]'
-                        : school.rank === 3
-                        ? 'text-[#b45309]'
-                        : 'text-[#8b5327]'
+                      rankColors[school.rank] ?? 'text-[#8b5327]'
                     }`}
                   >
                     {school.rank}
@@ -386,7 +405,7 @@ export function SchoolListSheet({
                     )}
                   </div>
                   <p className="font-pixel text-[8px] text-[#8b5327] truncate">
-                    {school.region} · {school.city}
+                    {serviceLayout && selected ? formatMapSchoolLocation(school) : `${school.region} · ${school.city}`}
                   </p>
                 </div>
               </div>

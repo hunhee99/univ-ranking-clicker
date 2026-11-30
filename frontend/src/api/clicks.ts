@@ -18,7 +18,12 @@ export interface ClickResponse {
   myContribScore: number;
   university: { id: number; totalScore: number; rank: number; logoUrl: string };
   department: { id: number; totalScore: number };
+  /** The previous second these counts are for (epoch seconds); without it they are not used (older server). */
+  second?: number;
   schoolClicksLastSecond: number;
+  /** Attacks my school received and assists it got in the previous second (particles only; absent on older servers). */
+  schoolAttacksLastSecond?: number;
+  schoolAssistsLastSecond?: number;
   /** The click came from inside the school library: `multiplier` already includes its x1.2 (ClickService). */
   libraryBonus: boolean;
   /** Next batch only: 0-based click positions the server will double (ClickActionGuard). */
