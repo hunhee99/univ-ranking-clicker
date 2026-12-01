@@ -11,10 +11,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -410,5 +413,127 @@ class PaymentRepositoryTest {
     // 주문 생성 시각을 바꾼다. created_at은 DB가 now()로 채우므로 오래된 주문을 만들 때 쓴다
     private void setCreatedAt(Long paymentId, OffsetDateTime createdAt) {
         jdbcTemplate.update("UPDATE payment SET created_at = ? WHERE id = ?", createdAt, paymentId);
+    }
+
+    @Test
+    @DisplayName("IN_PROGRESS가 된 시각이 기준 시각보다 이전인 주문을 찾는다")
+    void findInProgressUpdatedBeforeFindsOldInProgress() {
+        // given
+        Payment payment = paymentRepository.saveAndFlush(Payment.ready(userId, ChargeAmount.KRW_5000));
+        paymentRepository.startIfReady(payment.getOrderId(), userId, 5_000L, PAYMENT_KEY); // 트리거가 updated_at을 채움
+        OffsetDateTime updatedAt = updatedAtOf(payment.getId());
+
+        // when
+        List<Payment> found = paymentRepository.findInProgressUpdatedBefore(updatedAt.plusSeconds(1));
+
+        // then
+        assertThat(found).extracting(Payment::getOrderId).containsExactly(payment.getOrderId());
+    }
+
+    @Test
+    @DisplayName("IN_PROGRESS가 된 시각이 기준 시각과 같은 주문은 찾지 않는다")
+    void findInProgressUpdatedBeforeExcludesBoundary() {
+        // given
+        Payment payment = paymentRepository.saveAndFlush(Payment.ready(userId, ChargeAmount.KRW_5000));
+        paymentRepository.startIfReady(payment.getOrderId(), userId, 5_000L, PAYMENT_KEY); // 트리거가 updated_at을 채움
+        OffsetDateTime updatedAt = updatedAtOf(payment.getId());
+
+        // when
+        List<Payment> found = paymentRepository.findInProgressUpdatedBefore(updatedAt);
+
+        // then
+        assertThat(found).isEmpty();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = PaymentStatus.class, names = "IN_PROGRESS", mode = EnumSource.Mode.EXCLUDE)
+    @DisplayName("IN_PROGRESS가 아닌 주문은 시각이 기준보다 이전이어도 찾지 않는다")
+    void findInProgressUpdatedBeforeIgnoresOtherStatus(PaymentStatus status) {
+        // given
+        Payment payment = paymentRepository.saveAndFlush(Payment.ready(userId, ChargeAmount.KRW_5000));
+        forceStatus(payment.getId(), status);
+        OffsetDateTime updatedAt = updatedAtOf(payment.getId());
+
+        // when
+        List<Payment> found = paymentRepository.findInProgressUpdatedBefore(updatedAt.plusSeconds(1));
+
+        // then
+        assertThat(found).isEmpty();
+    }
+
+    @Test
+    @DisplayName("취소된 주문을 읽으면 DB의 취소 시각이 엔티티에 담긴다")
+    void readsCanceledAtOfCanceledOrder() {
+        // given
+        Payment payment = paymentRepository.saveAndFlush(Payment.ready(userId, ChargeAmount.KRW_5000));
+        forceStatus(payment.getId(), PaymentStatus.CANCELED); // canceled_at = now()도 같이 채움
+        entityManager.clear(); // JDBC로 바꾼 값을 모르는 엔티티를 컨텍스트에 남기지 않음
+
+        // when
+        Payment found = paymentRepository.findById(payment.getId()).orElseThrow();
+
+        // then
+        assertThat(found.getCanceledAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("내 주문만 생성 시각 최신순으로 한 페이지 가져온다")
+    void findMyPaymentsReturnsOwnOrdersNewestFirst() {
+        // given: 내 주문 3개를 생성 시각이 다르게, 남의 주문 1개
+        Payment oldest = paymentRepository.saveAndFlush(Payment.ready(userId, ChargeAmount.KRW_5000));
+        Payment middle = paymentRepository.saveAndFlush(Payment.ready(userId, ChargeAmount.KRW_5000));
+        Payment newest = paymentRepository.saveAndFlush(Payment.ready(userId, ChargeAmount.KRW_5000));
+        Payment others = paymentRepository.saveAndFlush(Payment.ready(insertOtherUser(), ChargeAmount.KRW_5000));
+        setCreatedAt(oldest.getId(), EXPIRE_BEFORE.minusMinutes(20));
+        setCreatedAt(middle.getId(), EXPIRE_BEFORE.minusMinutes(10));
+        setCreatedAt(newest.getId(), EXPIRE_BEFORE);
+        setCreatedAt(others.getId(), EXPIRE_BEFORE.plusMinutes(10)); // 가장 최신이지만 남의 주문
+        entityManager.clear(); // JDBC로 바꾼 생성 시각을 모르는 엔티티를 컨텍스트에 남기지 않음
+
+        // when
+        Page<Payment> page = paymentRepository.findByUserIdOrderByCreatedAtDescIdDesc(userId, PageRequest.of(0, 20));
+
+        // then
+        assertThat(page.getContent()).extracting(Payment::getOrderId)
+                .containsExactly(newest.getOrderId(), middle.getOrderId(), oldest.getOrderId());
+        assertThat(page.getTotalElements()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("페이지 크기보다 주문이 많으면 크기만큼만 가져오고 전체 개수와 다음 페이지가 있음을 알려 준다")
+    void findMyPaymentsSplitsIntoPages() {
+        // given: 내 주문 3개
+        for (int i = 0; i < 3; i++) {
+            paymentRepository.saveAndFlush(Payment.ready(userId, ChargeAmount.KRW_5000));
+        }
+
+        // when: 한 페이지에 2개씩, 첫 페이지
+        Page<Payment> page = paymentRepository.findByUserIdOrderByCreatedAtDescIdDesc(userId, PageRequest.of(0, 2));
+
+        // then
+        assertThat(page.getContent()).hasSize(2);
+        assertThat(page.getTotalElements()).isEqualTo(3);
+        assertThat(page.hasNext()).isTrue();
+    }
+
+    @Test
+    @DisplayName("생성 시각이 같으면 나중에 만든 주문(id가 큰 것)부터 가져온다")
+    void findMyPaymentsOrdersByIdWhenCreatedAtIsSame() {
+        // given: 한 트랜잭션에서 저장하면 created_at이 모두 같다 (now()는 트랜잭션 시작 시각)
+        Payment first = paymentRepository.saveAndFlush(Payment.ready(userId, ChargeAmount.KRW_5000));
+        Payment second = paymentRepository.saveAndFlush(Payment.ready(userId, ChargeAmount.KRW_5000));
+        Payment third = paymentRepository.saveAndFlush(Payment.ready(userId, ChargeAmount.KRW_5000));
+
+        // when
+        Page<Payment> page = paymentRepository.findByUserIdOrderByCreatedAtDescIdDesc(userId, PageRequest.of(0, 20));
+
+        // then
+        assertThat(page.getContent()).extracting(Payment::getOrderId)
+                .containsExactly(third.getOrderId(), second.getOrderId(), first.getOrderId());
+    }
+
+    // 트리거가 채운 updated_at을 읽는다. UPDATE로 바꾸면 트리거가 now()로 덮어써서, 시각을 바꾸지 않고 읽은 값으로 기준을 정한다
+    private OffsetDateTime updatedAtOf(Long paymentId) {
+        return jdbcTemplate.queryForObject("SELECT updated_at FROM payment WHERE id = ?", OffsetDateTime.class, paymentId);
     }
 }

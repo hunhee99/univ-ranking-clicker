@@ -10,10 +10,9 @@ import com.back.nbe1214finalsour.domain.payment.service.PaymentService;
 import com.back.nbe1214finalsour.global.response.ApiResponse;
 import com.back.nbe1214finalsour.global.security.AuthUser;
 import jakarta.servlet.http.HttpServletResponse;
-import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -30,7 +29,7 @@ public class PaymentController implements PaymentApiDocs {
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<PaymentOrderResponse> createOrder(
             @AuthenticationPrincipal AuthUser user,
-            @Valid @RequestBody PaymentOrderRequest request
+            @RequestBody PaymentOrderRequest request
     ) {
         ChargeAmount chargeAmount = ChargeAmount.from(request.amount());
         Payment payment = paymentService.createOrder(user.userId(), chargeAmount);
@@ -42,7 +41,7 @@ public class PaymentController implements PaymentApiDocs {
     @PostMapping("/fail")
     public ApiResponse<PaymentFailResponse> recordFail(
             @AuthenticationPrincipal AuthUser user,
-            @Valid @RequestBody PaymentFailRequest request
+            @RequestBody PaymentFailRequest request
     ) {
         paymentService.recordFail(user.userId(), request.orderId(), request.code(), request.message());
         return ApiResponse.ok(new PaymentFailResponse(request.orderId(), PaymentStatus.ABORTED));
@@ -54,7 +53,7 @@ public class PaymentController implements PaymentApiDocs {
     @PostMapping("/confirm")
     public ApiResponse<?> confirm(
             @AuthenticationPrincipal AuthUser user,
-            @Valid @RequestBody PaymentConfirmRequest request,
+            @RequestBody PaymentConfirmRequest request,
             HttpServletResponse response
     ) {
         PaymentConfirmResult result = paymentService.confirmPayment(
@@ -65,5 +64,27 @@ public class PaymentController implements PaymentApiDocs {
             return ApiResponse.ok(new PaymentPendingResponse(result.orderId()));
         }
         return ApiResponse.ok(new PaymentConfirmResponse(result));
+    }
+
+    // 결제 상태 조회. 승인이 202(확인 중)로 끝나면 프론트가 이 API로 결과를 확인한다
+    // 없거나 남의 주문이면 서비스가 404 PAY_ORDER_NOT_FOUND를 던진다
+    @GetMapping("/{orderId}")
+    public ApiResponse<PaymentStatusResponse> getPayment(
+            @AuthenticationPrincipal AuthUser user,
+            @PathVariable String orderId
+    ) {
+        Payment payment = paymentService.getMyPayment(user.userId(), orderId);
+        return ApiResponse.ok(new PaymentStatusResponse(payment));
+    }
+
+    // 결제 내역. 내 주문을 생성 시각 최신순으로 한 페이지 응답한다
+    @GetMapping("/me")
+    public ApiResponse<PaymentHistoryResponse> getMyPayments(
+            @AuthenticationPrincipal AuthUser user,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        Page<Payment> payments = paymentService.getMyPayments(user.userId(), page, size);
+        return ApiResponse.ok(new PaymentHistoryResponse(payments));
     }
 }

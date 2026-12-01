@@ -1,15 +1,5 @@
 package com.back.nbe1214finalsour.domain.payment.controller;
 
-import static org.hamcrest.Matchers.nullValue;
-import static org.junit.jupiter.params.provider.Arguments.arguments;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.BDDMockito.given;
-import static org.mockito.BDDMockito.then;
-import static org.mockito.BDDMockito.willThrow;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-
 import com.back.nbe1214finalsour.domain.payment.entity.ChargeAmount;
 import com.back.nbe1214finalsour.domain.payment.entity.Payment;
 import com.back.nbe1214finalsour.domain.payment.entity.PaymentStatus;
@@ -19,18 +9,9 @@ import com.back.nbe1214finalsour.domain.payment.service.PaymentService;
 import com.back.nbe1214finalsour.global.exception.BusinessException;
 import com.back.nbe1214finalsour.global.exception.ErrorCode;
 import com.back.nbe1214finalsour.global.exception.GlobalExceptionHandler;
-import com.back.nbe1214finalsour.global.security.ApiAccessDeniedHandler;
-import com.back.nbe1214finalsour.global.security.ApiAuthenticationEntryPoint;
-import com.back.nbe1214finalsour.global.security.ApiResponseWriter;
-import com.back.nbe1214finalsour.global.security.AuthUser;
-import com.back.nbe1214finalsour.global.security.CorsConfig;
-import com.back.nbe1214finalsour.global.security.LoginSessionStore;
-import com.back.nbe1214finalsour.global.security.Role;
-import com.back.nbe1214finalsour.global.security.SecurityConfig;
+import com.back.nbe1214finalsour.global.security.*;
 import com.back.nbe1214finalsour.global.security.jwt.JwtProvider;
 import org.junit.jupiter.api.DisplayName;
-import java.time.OffsetDateTime;
-import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -39,11 +20,27 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.stream.Stream;
+
+import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(PaymentController.class)
 @Import({
@@ -409,5 +406,138 @@ class PaymentControllerTest {
         result.andExpect(status().is(errorCode.getStatus().value()))
                 .andExpect(jsonPath("$.code").value(errorCode.getCode()))
                 .andExpect(jsonPath("$.data").value(nullValue()));
+    }
+
+    @Test
+    @DisplayName("결제 상태를 조회하면 200과 주문 정보·상태·결제수단·KST 승인 시각을 응답한다")
+    void getPaymentReturns200WithStatus() throws Exception {
+        // given: 승인된 주문. 승인 시각을 일부러 UTC로 준다. 응답은 KST(+09:00)로 바뀌어야 한다
+        Payment done = mock(Payment.class);
+        given(done.getOrderId()).willReturn(ORDER_ID);
+        given(done.getOrderName()).willReturn("크레딧 5,000");
+        given(done.getAmount()).willReturn(5_000L);
+        given(done.getStatus()).willReturn(PaymentStatus.DONE);
+        given(done.getMethod()).willReturn("간편결제");
+        given(done.getApprovedAt()).willReturn(OffsetDateTime.parse("2026-11-28T10:03:10Z"));
+        given(paymentService.getMyPayment(1L, ORDER_ID)).willReturn(done);
+
+        // when
+        ResultActions result = mockMvc.perform(get("/api/v1/payments/" + ORDER_ID)
+                .header(HttpHeaders.AUTHORIZATION, bearerToken()));
+
+        // then
+        result.andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.orderId").value(ORDER_ID))
+                .andExpect(jsonPath("$.data.orderName").value("크레딧 5,000"))
+                .andExpect(jsonPath("$.data.amount").value(5000))
+                .andExpect(jsonPath("$.data.status").value("DONE"))
+                .andExpect(jsonPath("$.data.method").value("간편결제"))
+                .andExpect(jsonPath("$.data.approvedAt").value("2026-11-28T19:03:10+09:00"))
+                .andExpect(jsonPath("$.data.canceledAt").value(nullValue()))
+                .andExpect(jsonPath("$.data.failCode").value(nullValue()))
+                .andExpect(jsonPath("$.data.failMessage").value(nullValue()));
+    }
+
+    @Test
+    @DisplayName("주문이 없거나 남의 주문이면 404 PAY_ORDER_NOT_FOUND를 응답한다")
+    void getPaymentReturns404WhenNotFound() throws Exception {
+        // given: 서비스가 주문을 찾지 못했다 (주문이 없거나 남의 주문. 서비스는 둘을 같은 예외로 던진다)
+        given(paymentService.getMyPayment(1L, ORDER_ID)).willThrow(new BusinessException(ErrorCode.PAY_ORDER_NOT_FOUND));
+
+        // when
+        ResultActions result = mockMvc.perform(get("/api/v1/payments/" + ORDER_ID)
+                .header(HttpHeaders.AUTHORIZATION, bearerToken()));
+
+        // then
+        result.andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("PAY_ORDER_NOT_FOUND"))
+                .andExpect(jsonPath("$.data").value(nullValue()));
+    }
+
+    @Test
+    @DisplayName("결제 내역을 조회하면 200과 주문 목록·KST 생성 시각·페이지 정보를 응답한다")
+    void getMyPaymentsReturns200WithPage() throws Exception {
+        // given: 크기 1로 첫 페이지. 전체 3건이라 다음 페이지가 있다. 생성 시각은 UTC로 주고 응답은 KST여야 한다
+        Payment payment = mock(Payment.class);
+        given(payment.getOrderId()).willReturn(ORDER_ID);
+        given(payment.getOrderName()).willReturn("크레딧 5,000");
+        given(payment.getAmount()).willReturn(5_000L);
+        given(payment.getStatus()).willReturn(PaymentStatus.DONE);
+        given(payment.getMethod()).willReturn("간편결제");
+        given(payment.getCreatedAt()).willReturn(OffsetDateTime.parse("2026-11-28T10:01:51Z"));
+        Page<Payment> page = new PageImpl<>(List.of(payment), PageRequest.of(0, 1), 3);
+        given(paymentService.getMyPayments(1L, 0, 1)).willReturn(page);
+
+        // when
+        ResultActions result = mockMvc.perform(get("/api/v1/payments/me")
+                .param("page", "0")
+                .param("size", "1")
+                .header(HttpHeaders.AUTHORIZATION, bearerToken()));
+
+        // then
+        result.andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.items.length()").value(1))
+                .andExpect(jsonPath("$.data.items[0].orderId").value(ORDER_ID))
+                .andExpect(jsonPath("$.data.items[0].orderName").value("크레딧 5,000"))
+                .andExpect(jsonPath("$.data.items[0].amount").value(5000))
+                .andExpect(jsonPath("$.data.items[0].status").value("DONE"))
+                .andExpect(jsonPath("$.data.items[0].method").value("간편결제"))
+                .andExpect(jsonPath("$.data.items[0].createdAt").value("2026-11-28T19:01:51+09:00"))
+                .andExpect(jsonPath("$.data.page").value(0))
+                .andExpect(jsonPath("$.data.size").value(1))
+                .andExpect(jsonPath("$.data.totalCount").value(3))
+                .andExpect(jsonPath("$.data.hasNext").value(true));
+    }
+
+    @Test
+    @DisplayName("page·size 없이 결제 내역을 조회하면 첫 페이지를 20개씩 조회한다")
+    void getMyPaymentsUsesDefaultPageAndSize() throws Exception {
+        // given: 결제 내역이 없는 회원. 내용 0건이니 전체도 0건
+        Page<Payment> empty = new PageImpl<>(List.of(), PageRequest.of(0, 20), 0);
+        given(paymentService.getMyPayments(1L, 0, 20)).willReturn(empty);
+
+        // when
+        ResultActions result = mockMvc.perform(get("/api/v1/payments/me")
+                .header(HttpHeaders.AUTHORIZATION, bearerToken()));
+
+        // then
+        result.andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(0))
+                .andExpect(jsonPath("$.data.page").value(0))
+                .andExpect(jsonPath("$.data.size").value(20))
+                .andExpect(jsonPath("$.data.totalCount").value(0))
+                .andExpect(jsonPath("$.data.hasNext").value(false));
+        then(paymentService).should().getMyPayments(1L, 0, 20);
+    }
+
+
+    // 범위를 벗어난 page·size와 오류가 나야 하는 파라미터. 경계 바로 바깥 값 (page 0 이상, size 1~100)
+    static Stream<Arguments> invalidPageRequests() {
+        return Stream.of(
+                arguments("page -1", "-1", "20", "page"),
+                arguments("size 0", "0", "0", "size"),
+                arguments("size 101", "0", "101", "size"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("invalidPageRequests")
+    @DisplayName("page가 음수거나 size가 1~100 밖이면 400 COMMON_INVALID_INPUT과 그 파라미터 오류를 응답하고 조회하지 않는다")
+    void getMyPaymentsRejectsOutOfRangePage(String caseName, String page, String size, String expectedField) throws Exception {
+        // given: 스텁이 없다
+
+        // when
+        ResultActions result = mockMvc.perform(get("/api/v1/payments/me")
+                .param("page", page)
+                .param("size", size)
+                .header(HttpHeaders.AUTHORIZATION, bearerToken()));
+
+        // then
+        result.andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"))
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].field").value(expectedField));
+        then(paymentService).shouldHaveNoInteractions();
     }
 }

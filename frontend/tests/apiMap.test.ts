@@ -49,7 +49,7 @@ const ME: MyInfo = {
 };
 const entry = (rank: number, universityId: number, totalScore: number, logoUrl: string | null = null): MapUniversity => ({
   rank, universityId, name: REAL_UNIVERSITIES.find((u) => u.id === universityId)?.name ?? `서버학교${universityId}`,
-  logoUrl, totalScore, latitude: null, longitude: null,
+  logoUrl, totalScore, libraries: [],
 });
 // Ties share rank 2; the server's 1st place is not the mock's; 9999 has no directory row.
 const SERVER: MapUniversity[] = [
@@ -62,15 +62,15 @@ const ok = (data: unknown) => new Response(JSON.stringify({ code: 'SUCCESS', mes
 const fail = (status: number, code: string, message: string) => new Response(JSON.stringify({ code, message, data: null }), { status });
 
 let map: ReturnType<typeof useApiMapSchools>;
-function Probe({ onSelect, embedded, visitBlocked }: { onSelect: (id: SchoolId) => void; embedded?: boolean; visitBlocked?: string }) {
+function Probe({ onSelect, embedded, visitBlocked, collapsibleChrome }: { onSelect: (id: SchoolId) => void; embedded?: boolean; visitBlocked?: string; collapsibleChrome?: boolean }) {
   map = useApiMapSchools();
   if (map.status !== 'ready') {
     return React.createElement(LoadNotice, { status: map.status, name: '학교 지도', failureDetail: map.failureDetail, onRetry: map.retry });
   }
-  return React.createElement(MapScreenPhone, { onSelectSchool: onSelect, panel: embedded ? { onVisit: onSelect, visitBlocked } : undefined });
+  return React.createElement(MapScreenPhone, { onSelectSchool: onSelect, panel: embedded ? { onVisit: onSelect, visitBlocked } : undefined, collapsibleChrome });
 }
-function mount({ signedIn = true, embedded, visitBlocked, respond }: {
-  signedIn?: boolean; embedded?: boolean; visitBlocked?: string; respond?: (url: URL, n: number) => Response | undefined;
+function mount({ signedIn = true, embedded, visitBlocked, collapsibleChrome, respond }: {
+  signedIn?: boolean; embedded?: boolean; visitBlocked?: string; collapsibleChrome?: boolean; respond?: (url: URL, n: number) => Response | undefined;
 } = {}) {
   const calls: Array<{ path: string; auth: string | null }> = [];
   const selected: SchoolId[] = [];
@@ -88,7 +88,7 @@ function mount({ signedIn = true, embedded, visitBlocked, respond }: {
   const queryClient = createQueryClient(); clients.push(queryClient);
   if (signedIn) { client.session.signIn('member-a'); queryClient.setQueryData(userKeys.me, ME); }
   render(React.createElement(MockGameProvider, null,
-    React.createElement(ApiProvider, { client, queryClient, children: React.createElement(Probe, { embedded, visitBlocked, onSelect: (id: SchoolId) => selected.push(id) }) })));
+    React.createElement(ApiProvider, { client, queryClient, children: React.createElement(Probe, { embedded, visitBlocked, collapsibleChrome, onSelect: (id: SchoolId) => selected.push(id) }) })));
   return { calls, selected };
 }
 const mapArea = () => screen.getByTestId('map-area');
@@ -97,6 +97,23 @@ const pickRegion = (name: string) => {
   if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
   fireEvent.click(within(screen.getByRole('group', { name: '권역 선택' })).getByRole('button', { name }));
 };
+
+test('서비스 지도 보기 버튼은 애니메이션 장면 밖에 있다', async () => {
+  mount({ collapsibleChrome: true });
+  await waitFor(() => assert.equal(map.status, 'ready'));
+  const area = mapArea();
+  // JSDOM does not implement PointerEvent or layout; provide stable coordinates outside its zero-sized overlays.
+  const pointer = (type: string) => {
+    const event = new dom.window.MouseEvent(type, { bubbles: true, clientX: 100, clientY: 100 });
+    Object.defineProperty(event, 'pointerId', { value: 1 });
+    fireEvent(area, event);
+  };
+  pointer('pointerdown'); pointer('pointerup');
+  const show = screen.getByRole('button', { name: '검색·목록 보기' });
+  assert.ok(area.querySelector('[data-map-scene]'));
+  assert.equal(show.closest('[data-map-scene]') === null, true);
+  assert.equal(show.parentElement === area, true);
+});
 
 test('지도는 5초마다 재조회하여 변경된 순위와 점수를 표시한다', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
@@ -116,7 +133,7 @@ test('지도는 5초마다 재조회하여 변경된 순위와 점수를 표시�
 
 test('서버 순위·점수를 학교 디렉터리에 덮어쓰고, 응답에 없는 학교는 0점 공동 최하위로 둔다', () => {
   const views = toMapSchoolViews(SERVER, SCHOOL_ID.hanyang);
-  assert.equal(views.length, REAL_UNIVERSITIES.length, '76개교 모두 지도에 남는다');
+  assert.equal(views.length, REAL_UNIVERSITIES.length, '144개교 모두 학교 목록에 남는다');
   assert.ok(!views.some((school) => school.id === 9999), '배치 좌표가 없는 서버 학교는 빠진다');
   assert.deepEqual(views.slice(0, 3).map((s) => [s.id, s.rank, s.score, s.isTop3]), [
     [SCHOOL_ID.chonnam, 1, 900, true],
@@ -262,7 +279,7 @@ test('PC 지역 지도에서 학교를 더블 클릭하면 방문하고, 방문�
   fireEvent.click(again);
   fireEvent.doubleClick(again);
   assert.deepEqual(blocked.selected, []);
-  assert.ok(screen.getByText('아이템 구매 처리가 끝난 뒤 방문할 수 있습니다.'));
+  assert.ok(within(screen.getByRole('region', { name: '학교 목록' })).getByText('아이템 구매 처리가 끝난 뒤 방문할 수 있습니다.'));
 });
 
 test('지역 지도 빈 곳 더블 클릭은 전체 지도로 돌아가고, 전국 지도와 지역 전환 직후는 무시한다', async (t) => {
@@ -335,8 +352,10 @@ test('지도 조회가 실패하면 서버 문구와 다시 시도를 보이고,
 test('계약 센서: 지도 DTO 필드와 경로·상한이 백엔드와 같고, 지도 화면은 모드별 훅을 쓴다', () => {
   const root = new URL('../../src/main/java/com/back/nbe1214finalsour/domain/university/', import.meta.url);
   const dto = readJava(new URL('dto/UniversityMapResponse.java', root));
-  const fields = [...dto.matchAll(/^\s+(?:long|String|BigDecimal)\s+(\w+)/gm)].map((match) => match[1]);
-  assert.deepEqual(fields, ['rank', 'universityId', 'name', 'logoUrl', 'totalScore', 'latitude', 'longitude']);
+  const fields = [...dto.matchAll(/^\s+(?:long|String|List<LibraryCoordinate>)\s+(\w+)/gm)].map((match) => match[1]);
+  assert.deepEqual(fields, ['rank', 'universityId', 'name', 'logoUrl', 'totalScore', 'libraries']);
+  const coordinate = readJava(new URL('dto/LibraryCoordinate.java', root));
+  assert.deepEqual([...coordinate.matchAll(/BigDecimal\s+(\w+)/g)].map((match) => match[1]), ['latitude', 'longitude']);
   const controller = readJava(new URL('controller/UniversityMapController.java', root));
   assert.match(controller, /@RequestMapping\("\/api\/v1\/map"\)/);
   assert.match(controller, /@GetMapping\("\/universities"\)/);

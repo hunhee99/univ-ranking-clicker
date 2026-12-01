@@ -41,6 +41,12 @@ final class PaymentErrorDocs {
     static final String CONFIRM_SERVER_ERROR = """
             `COMMON_INTERNAL_ERROR` 서버 설정 오류 등. 결제는 일어나지 않았다""";
 
+    static final String STATUS_NOT_FOUND = """
+            `PAY_ORDER_NOT_FOUND` 주문이 없음 (다른 회원의 주문도 같은 응답)""";
+
+    static final String HISTORY_BAD_REQUEST = """
+            `COMMON_INVALID_INPUT` page가 0보다 작거나 size가 1~100 밖, 또는 정수가 아님""";
+
     private PaymentErrorDocs() {
     }
 }

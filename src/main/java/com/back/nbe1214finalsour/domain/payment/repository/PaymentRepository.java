@@ -1,12 +1,15 @@
 package com.back.nbe1214finalsour.domain.payment.repository;
 
 import com.back.nbe1214finalsour.domain.payment.entity.Payment;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 
 public interface PaymentRepository extends JpaRepository<Payment, Long> {
@@ -96,4 +99,22 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
                AND created_at < :before
             """, nativeQuery = true)
     int expireReadyBefore(@Param("before") OffsetDateTime before);
+
+    /**
+     * IN_PROGRESS가 된 시각이 기준 시각보다 이전인 주문을 찾는다. 승인 결과를 모른 채 남은 주문을 토스에 다시 묻기 위해 쓴다.
+     * updated_at은 IN_PROGRESS로 바뀐 시각이다 (startIfReady 때 트리거가 채움).
+     */
+    @Query(value = """
+            SELECT *
+              FROM payment
+             WHERE status = 'IN_PROGRESS'
+               AND updated_at < :before
+            """, nativeQuery = true)
+    List<Payment> findInProgressUpdatedBefore(@Param("before") OffsetDateTime before);
+
+    /**
+     * 회원의 결제 주문을 생성 시각 최신순으로 한 페이지 가져온다 (결제 내역). 생성 시각이 같으면 id가 큰 것부터.
+     * idx_payment_user_created (user_id, created_at DESC)를 탄다.
+     */
+    Page<Payment> findByUserIdOrderByCreatedAtDescIdDesc(Long userId, Pageable pageable);
 }
