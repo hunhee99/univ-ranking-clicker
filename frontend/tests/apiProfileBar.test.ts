@@ -53,7 +53,7 @@ test('프로필 메뉴의 모든 화면은 서비스 허용 목록에 있다', (
 const ME: MyInfo = {
   id: 30, nickname: '캠퍼스 학생', email: 'test@example.test', role: 'USER', status: 'ACTIVE', profileImageUrl: null,
   university: { id: 8, name: '한양대학교', logoUrl: null }, department: { id: 1, name: '공학과' },
-  clicker: { level: 1, clickPower: 1, nextLevelRequiredScore: 10 }, totalContribScore: 100, totalAttackScore: 0,
+  clicker: { level: 1, clickPower: 1, nextLevelRequiredScore: 10 }, totalContribScore: 100, totalAttackScore: 0, creditBalance: 0,
 };
 
 test('도구 빌드 ADMIN 프로필에서도 관리자 항목이 비밀번호와 구분선 사이에 있다', () => {
@@ -116,7 +116,10 @@ test('모바일 App에서 설정·화면 전환·가시성에 따라 위치 감�
     await waitFor(() => assert.equal(watches.length, 3));
     fireEvent.click(screen.getByRole('button', { name: '지도' }));
     await screen.findByTestId('map-area');
-    fireEvent.click(await screen.findByRole('button', { name: '부산대학교 방문' }));
+    fireEvent.click(screen.getByRole('button', { name: /^학교 목록 펼치기/ }));
+    fireEvent.click(within(screen.getByRole('region', { name: '학교 목록' }))
+        .getByRole('button', { name: '부산대학교' }));
+    fireEvent.click(await screen.findByRole('button', { name: '선택한 학교 부산대학교 방문' }));
     await screen.findByRole('heading', { name: '부산대학교', level: 1 });
     assertAbsent(screen.queryByTestId('campus-library-bonus'));
   } finally {
