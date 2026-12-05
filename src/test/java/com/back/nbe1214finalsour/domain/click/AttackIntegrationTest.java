@@ -11,6 +11,7 @@ import com.back.nbe1214finalsour.global.redis.RedisKey;
 import com.back.nbe1214finalsour.global.security.AuthUser;
 import com.back.nbe1214finalsour.global.security.Role;
 import com.back.nbe1214finalsour.global.security.jwt.JwtProvider;
+import com.back.nbe1214finalsour.global.turnstile.TurnstileVerifier;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -37,6 +38,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.BDDMockito.given;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -78,6 +80,8 @@ class AttackIntegrationTest {
     private UniversityCache universityCache;
     @Autowired
     private Clock clock;
+    @Autowired
+    private TurnstileVerifier turnstileVerifier;
 
     private long universityId;
     private long departmentId;
@@ -106,6 +110,9 @@ class AttackIntegrationTest {
 
     @AfterEach
     void tearDown() {
+        redis.delete(RedisKey.ABUSE_VERIFY_USER.of(user.getId()));
+        redis.opsForZSet().remove(RedisKey.RANK_USER_ABUSE.of(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"))
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd"))), String.valueOf(user.getId()));
         // 공유 키는 이 테스트가 넣은 member·field만, 전용 키는 통째로 지운다
         redis.opsForZSet().remove(RedisKey.RANK_UNIV.of(),
                 String.valueOf(universityId), String.valueOf(targetUniversityId));
@@ -386,7 +393,7 @@ class AttackIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"submissionId":"ally-attack","targetUniversityId":%d,"clickCount":10}"""
+                                {"submissionId":"ally-attack","targetUniversityId":%d,"clickCount":10,"clickIntervals":[0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1]}"""
                                 .formatted(targetUniversityId)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.targetUniversity.totalScore").value(130))
@@ -498,24 +505,41 @@ class AttackIntegrationTest {
     }
 
     @Test
+    @DisplayName("공격도 클릭 간격이 0.01초 이하면 400 CLICK_SHORT_INTERVAL이고 대상 학교 점수는 그대로다")
+    void attackRejectsShortInterval() throws Exception {
+        givenTargetScore(100);
+
+        mockMvc.perform(post("/api/v1/attacks")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"submissionId":"sub-1","targetUniversityId":%d,"clickCount":3,"clickIntervals":[0.1,0.01]}"""
+                                .formatted(targetUniversityId)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CLICK_SHORT_INTERVAL"));
+
+        assertThat(redis.opsForZSet().score(RedisKey.RANK_UNIV.of(), String.valueOf(targetUniversityId))).isEqualTo(100.0);
+    }
+
+    @Test
     @DisplayName("토큰이 없으면 401 COMMON_UNAUTHORIZED")
     void requiresToken() throws Exception {
         mockMvc.perform(post("/api/v1/attacks")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"submissionId":"sub-1","targetUniversityId":%d,"clickCount":3}"""
+                                {"submissionId":"sub-1","targetUniversityId":%d,"clickCount":3,"clickIntervals":[0.1,0.1]}"""
                                 .formatted(targetUniversityId)))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("COMMON_UNAUTHORIZED"));
     }
 
     @Test
-    @DisplayName("clickCount가 1~20을 벗어나거나 submissionId·targetUniversityId가 없으면 400 COMMON_INVALID_INPUT")
+    @DisplayName("clickCount가 1~1000을 벗어나거나 submissionId·targetUniversityId가 없으면 400 COMMON_INVALID_INPUT")
     void rejectsInvalidRequest() throws Exception {
         attack("sub-1", targetUniversityId, 0)
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"));
-        attack("sub-2", targetUniversityId, 21)
+        attack("sub-2", targetUniversityId, 1001)
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"));
         attack("  ", targetUniversityId, 3)
@@ -525,9 +549,22 @@ class AttackIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"submissionId":"sub-3","clickCount":3}"""))
+                                {"submissionId":"sub-3","clickCount":3,"clickIntervals":[0.1,0.1]}"""))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"));
+    }
+
+    @Test
+    @DisplayName("단일 공격 20회 초과는 점수를 깎지 않고 이후 확인을 요구한다")
+    void oversizedAttackFlagsWithoutDamage() throws Exception {
+        given(turnstileVerifier.enabled()).willReturn(true);
+        givenTargetScore(100);
+        attack("oversized", targetUniversityId, 21).andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("CLICK_COUNT_EXCEEDED"));
+        assertThat(targetScore()).isEqualTo(100.0);
+        assertThat(myAttackScore()).isNull();
+        attack("after", targetUniversityId, 1).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ABUSE_VERIFICATION_REQUIRED"));
     }
 
     private void givenAlliance() {
@@ -567,8 +604,8 @@ class AttackIntegrationTest {
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"submissionId":"%s","targetUniversityId":%d,"clickCount":%d}"""
-                        .formatted(submissionId, targetId, clickCount)));
+                        {"submissionId":"%s","targetUniversityId":%d,"clickCount":%d,"clickIntervals":%s}"""
+                        .formatted(submissionId, targetId, clickCount, ClickIntervals.json(clickCount))));
     }
 
     private ResultActions click(String submissionId, int clickCount) throws Exception {
@@ -576,6 +613,6 @@ class AttackIntegrationTest {
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"submissionId":"%s","clickCount":%d}""".formatted(submissionId, clickCount)));
+                        {"submissionId":"%s","clickCount":%d,"clickIntervals":%s}""".formatted(submissionId, clickCount, ClickIntervals.json(clickCount))));
     }
 }

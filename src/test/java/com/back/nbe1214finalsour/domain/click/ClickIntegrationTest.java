@@ -108,6 +108,9 @@ class ClickIntegrationTest {
 
     @AfterEach
     void tearDown() {
+        redis.delete(RedisKey.ABUSE_VERIFY_USER.of(user.getId()));
+        redis.opsForZSet().remove(RedisKey.RANK_USER_ABUSE.of(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"))
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd"))), String.valueOf(user.getId()));
         // 공유 키는 이 테스트가 넣은 member만, 전용 키는 통째로 지운다
         redis.opsForZSet().remove(RedisKey.RANK_UNIV.of(), String.valueOf(universityId));
         redis.opsForSet().remove(RedisKey.DIRTY_UNIV.of(), String.valueOf(universityId));
@@ -525,18 +528,18 @@ class ClickIntegrationTest {
         mockMvc.perform(post("/api/v1/clicks")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"submissionId":"sub-1","clickCount":3}"""))
+                                {"submissionId":"sub-1","clickCount":3,"clickIntervals":[0.1,0.1]}"""))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("COMMON_UNAUTHORIZED"));
     }
 
     @Test
-    @DisplayName("clickCount가 1~20을 벗어나거나 submissionId가 비면 400 COMMON_INVALID_INPUT")
+    @DisplayName("clickCount가 1~1000을 벗어나거나 submissionId가 비면 400 COMMON_INVALID_INPUT")
     void rejectsInvalidRequest() throws Exception {
         click("sub-1", 0)
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"));
-        click("sub-2", 21)
+        click("sub-2", 1001)
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"));
         click("  ", 3)
@@ -544,6 +547,78 @@ class ClickIntegrationTest {
                 .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"));
     }
 
+    @Test
+    @DisplayName("단일 요청 20회 초과는 429이며 점수를 반영하지 않는다")
+    void oversizedBatchDoesNotApplyScore() throws Exception {
+        click("oversized", 21).andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("CLICK_COUNT_EXCEEDED"));
+        assertThat(redis.opsForZSet().score(RedisKey.RANK_UNIV.of(), String.valueOf(universityId))).isNull();
+        assertThat(redis.opsForZSet().score(RedisKey.RANK_USER.of(universityId), String.valueOf(user.getId()))).isNull();
+        assertThat(redis.hasKey(RedisKey.RATELIMIT_CLICK.of(user.getId()))).isFalse();
+    }
+
+    // --- 클릭 간격 (클릭 사이 간격은 클릭 수 − 1개, 0.01초 이하면 매크로로 본다) ---
+
+    @Test
+    @DisplayName("클릭 1번은 간격이 없어 빈 배열로 보내고, 점수가 반영된다")
+    void singleClickWithEmptyIntervalsIsAccepted() throws Exception {
+        clickWithIntervals("sub-1", 1, "[]")
+                .andExpect(status().isOk());
+
+        assertThat(redis.opsForZSet().score(RedisKey.RANK_USER.of(universityId), String.valueOf(user.getId())))
+                .isEqualTo(10.0);
+    }
+
+    @Test
+    @DisplayName("간격이 하나라도 0.01초 이하면 400 CLICK_SHORT_INTERVAL이고 점수·submissionId·한도 카운터는 그대로다")
+    void rejectsIntervalAtOrBelowTenMillis() throws Exception {
+        clickWithIntervals("sub-1", 3, "[0.1,0.01]")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CLICK_SHORT_INTERVAL"));
+
+        assertThat(redis.opsForZSet().score(RedisKey.RANK_USER.of(universityId), String.valueOf(user.getId()))).isNull();
+        assertThat(redis.hasKey(RedisKey.SUBMIT_DEDUPE.of(user.getId(), "sub-1"))).isFalse();
+        assertThat(redis.hasKey(RedisKey.RATELIMIT_ACTION.of(user.getId()))).isFalse();
+        assertThat(redis.hasKey(RedisKey.RATELIMIT_CLICK.of(user.getId()))).isFalse();
+    }
+
+    @Test
+    @DisplayName("0.01초를 조금 넘는 간격은 통과한다")
+    void acceptsIntervalJustAboveTenMillis() throws Exception {
+        clickWithIntervals("sub-1", 3, "[0.011,0.011]")
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("간격 개수가 클릭 수 − 1이 아니면 400 CLICK_SHORT_INTERVAL이고 점수는 반영되지 않는다")
+    void rejectsIntervalCountMismatch() throws Exception {
+        // 클릭 3번에 간격 3개 (하나 많음)
+        clickWithIntervals("sub-1", 3, "[0.1,0.1,0.1]")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CLICK_SHORT_INTERVAL"));
+        // 클릭 20번에 간격 1개 (값 하나만 보내 검사를 피하려는 경우)
+        clickWithIntervals("sub-2", 20, "[0.5]")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CLICK_SHORT_INTERVAL"));
+        // 클릭 1번에 간격 1개
+        clickWithIntervals("sub-3", 1, "[0.5]")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CLICK_SHORT_INTERVAL"));
+
+        assertThat(redis.opsForZSet().score(RedisKey.RANK_USER.of(universityId), String.valueOf(user.getId()))).isNull();
+    }
+
+    @Test
+    @DisplayName("clickIntervals가 없으면 400 COMMON_INVALID_INPUT")
+    void rejectsMissingIntervals() throws Exception {
+        mockMvc.perform(post("/api/v1/clicks")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"submissionId":"sub-1","clickCount":1}"""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON_INVALID_INPUT"));
+    }
     // --- 도서관 이스터에그 ---
 
     @Test
@@ -767,8 +842,16 @@ class ClickIntegrationTest {
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"submissionId":"%s","clickCount":%d,"latitude":%s,"longitude":%s}"""
-                        .formatted(submissionId, clickCount, latitude, longitude)));
+                        {"submissionId":"%s","clickCount":%d,"clickIntervals":%s,"latitude":%s,"longitude":%s}"""
+                        .formatted(submissionId, clickCount, ClickIntervals.json(clickCount), latitude, longitude)));
+    }
+
+    private ResultActions clickWithIntervals(String submissionId, int clickCount, String intervalsJson) throws Exception {
+        return mockMvc.perform(post("/api/v1/clicks")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"submissionId":"%s","clickCount":%d,"clickIntervals":%s}""".formatted(submissionId, clickCount, intervalsJson)));
     }
 
     private ResultActions click(String submissionId, int clickCount) throws Exception {
@@ -780,7 +863,7 @@ class ClickIntegrationTest {
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"submissionId":"%s","clickCount":%d}""".formatted(submissionId, clickCount)));
+                        {"submissionId":"%s","clickCount":%d,"clickIntervals":%s}""".formatted(submissionId, clickCount, ClickIntervals.json(clickCount))));
     }
 
     /** 회원 비밀번호는 {@code {noop}unused}라 "unused"가 맞는 비밀번호다 */

@@ -3,12 +3,18 @@ import type { ApiClient } from './client';
 
 export const CLICK_BATCH_WINDOW_MS = 1000;
 export const MAX_CLICK_BATCH_SIZE = 20;
+export const MAX_CLICK_REQUEST_CAP = 1000;
 
 export interface ClickCoordinates { latitude: number; longitude: number }
 /** SCRUM-185: optional real-world coordinates; only the server decides whether the library bonus applies. */
 export interface ClickRequest extends Partial<ClickCoordinates> {
   submissionId: string;
   clickCount: number;
+  /**
+   * Seconds between consecutive clicks in this batch, so `clickCount - 1` values (`[]` for one click). The server
+   * treats any gap of 0.01s or less as a macro (ClickActionGuard), so send the measured gaps as they are.
+   */
+  clickIntervals: number[];
 }
 
 export interface ClickResponse {

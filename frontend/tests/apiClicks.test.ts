@@ -167,7 +167,7 @@ test('위치 대기 중에도 일반 클릭을 보내며 성공 뒤 좌표를 �
   fireEvent.click(screen.getByRole('button', { name: '위치 확인' }));
   click();
   await waitFor(() => assert.equal(sent.length, 1), { timeout: 2500 });
-  assert.deepEqual(Object.keys(sent[0]), ['submissionId', 'clickCount']);
+  assert.deepEqual(Object.keys(sent[0]), ['submissionId', 'clickCount', 'clickIntervals']);
   await act(async () => geo.callbacks[0](geo.fix()));
   for (let i = 0; i < 5; i++) click();
   assert.equal(readGame().contribution, 22, '직전 응답이 도서관 보너스가 아니었으면 미확정 점수에 1.2를 곱하지 않는다');
@@ -180,7 +180,7 @@ test('위치 대기 중에도 일반 클릭을 보내며 성공 뒤 좌표를 �
   fireEvent.click(screen.getByRole('button', { name: '위치 중지' }));
   click();
   await waitFor(() => assert.equal(sent.length, 3), { timeout: 2500 });
-  assert.deepEqual(Object.keys(sent[2]), ['submissionId', 'clickCount']);
+  assert.deepEqual(Object.keys(sent[2]), ['submissionId', 'clickCount', 'clickIntervals']);
 });
 
 test('직전 응답이 도서관 보너스였고 위치를 계속 보내면 탭마다 1.2를 곱하고, 위치를 멈추면 다시 기본 점수다', async () => {
@@ -237,7 +237,7 @@ test('세션 변경은 이전 위치·보너스를 비우고 늦은 위치 콜�
   click();
   await waitFor(() => assert.equal(sent.length, 1), { timeout: 2500 });
   assert.deepEqual(tokens, ['Bearer member-b']);
-  assert.deepEqual(Object.keys(sent[0]), ['submissionId', 'clickCount']);
+  assert.deepEqual(Object.keys(sent[0]), ['submissionId', 'clickCount', 'clickIntervals']);
 });
 
 test('API 탭은 실제 clickPower로 낙관 반영한 뒤 세 점수를 응답으로 보정하고 프로필 캐시도 갱신한다', async () => {
@@ -341,25 +341,33 @@ for (const [status, code] of [[429, 'CLICK_COUNT_EXCEEDED'], [403, 'ABUSE_VERIFI
   });
 }
 
-test('429 명시적 재개는 거절된 20회 점수만 롤백하고 남은 5회는 적립한다', async () => {
+test('429 봇 확인 후 25회 거절 배치만 롤백하고 다음 윈도우 5회를 전송한다', async () => {
+  const widget = fakeTurnstile();
+  let rejectFirst!: (value: Response) => void;
   let calls = 0;
-  const { sent } = mount(async () => ++calls === 1 ? fail(429, 'CLICK_COUNT_EXCEEDED') : ok({
+  const { sent } = mount(async () => ++calls === 1 ? new Promise((resolve) => { rejectFirst = resolve; }) : ok({
     ...RESPONSE, myContribScore: 20, university: { ...RESPONSE.university, totalScore: 110 }, department: { id: 7, totalScore: 30 },
-  }));
+  }), true, { loader: widget.loader, verify: async () => new Response(null, { status: 204 }) });
   await ready();
   for (let i = 0; i < 25; i++) click();
-  assert.equal(readGame().contribution, 60);
-  await screen.findByRole('button', { name: '거절 배치 제외' }, { timeout: 2500 });
-  fireEvent.click(screen.getByRole('button', { name: '거절 배치 제외' }));
+  await waitFor(() => assert.equal(sent.length, 1), { timeout: 2500 });
+  for (let i = 0; i < 5; i++) click();
+  assert.equal(readGame().contribution, 70);
+  await act(async () => rejectFirst(fail(429, 'CLICK_COUNT_EXCEEDED')));
+  await screen.findByRole('dialog', { name: '자동 입력 방지 확인' });
+  assertAbsent(screen.queryByRole('button', { name: '거절 배치 제외' }));
+  await waitFor(() => assert.equal(widget.widgets.length, 1));
+  await act(async () => { widget.widgets[0].callback?.('fresh-token'); });
   assert.equal(readGame().contribution, 20);
-  assert.match(screen.getByRole('alert').textContent ?? '', /거절한 20회는 적립되지 않았습니다/);
+  assert.match(screen.getByRole('alert').textContent ?? '', /거절한 25회는 적립되지 않았습니다/);
   await waitFor(() => assert.equal(sent.length, 2), { timeout: 2500 });
-  assert.equal(sent[0].clickCount, 20);
+  assert.equal(sent[0].clickCount, 25);
   assert.equal(sent[1].clickCount, 5);
   assert.notEqual(sent[1].submissionId, sent[0].submissionId);
   await waitFor(() => assert.equal(readGame().schoolScore, 110));
   assert.equal(readGame().departmentScore, 30);
-  assertAbsent(screen.queryByRole('alert'));
+  click();
+  assert.equal(readGame().contribution, 22);
 });
 
 test('403은 자동으로 확인창을 열고 204 전에는 보류하며 성공 뒤 같은 ID로 클릭을 재개한다', async () => {
@@ -540,7 +548,7 @@ test('API 모드에서는 목업의 치명타 배율을 요청 데이터나 점�
   fireEvent.click(screen.getByRole('button', { name: '치명타' }));
   assert.equal(readGame().contribution, 12);
   await waitFor(() => assert.equal(sent.length, 1), { timeout: 2500 });
-  assert.deepEqual(Object.keys(sent[0]), ['submissionId', 'clickCount']);
+  assert.deepEqual(Object.keys(sent[0]), ['submissionId', 'clickCount', 'clickIntervals']);
 });
 
 test('기본 목업 어댑터는 기존 tap을 그대로 쓰며 ApiProvider가 없어도 동작한다', () => {
