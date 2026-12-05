@@ -10,7 +10,7 @@ import { JSDOM } from 'jsdom';
 import type { MyInfo } from '../src/api/users';
 import type { DepartmentRankingPage, UniversityRankingPage, UserRankingPage } from '../src/api/rankings';
 import { installDialogStub } from './helpers/dialogStub';
-import { assertAbsent } from './helpers/domAssert';
+import { assertAbsent, assertSameNode } from './helpers/domAssert';
 
 const assets = registerHooks({ load(url, context, nextLoad) {
   if (/\.(jpg|png|webp|svg)(\?.*)?$/.test(url)) return { format: 'module', source: 'export default "/asset";', shortCircuit: true };
@@ -35,7 +35,8 @@ const { RANK_TREND_TONE, RankingStatusNotice, SIGNED_OUT_RANKING_NOTICE, rankTre
 const { RankingScreenPhone } = await import('../src/components/RankingScreenPhone');
 const { RankingHall } = await import('../src/components/RankingHall');
 const { RankingsView } = await import('../src/components/RankingsView');
-const { RankingSchoolMenu, RankingSchoolTrigger } = await import('../src/components/RankingSchoolMenu');
+const { RankingSchoolTrigger, RankingSchoolAccordionPanel } = await import('../src/components/RankingSchoolMenu');
+const { SchoolActionDropdown } = await import('../src/components/SchoolActionMenu');
 const { RankingScreen1Phone } = await import('../src/components/RankingScreen1Phone');
 const { RankingScreen2Phone } = await import('../src/components/RankingScreen2Phone');
 const { INITIAL_GAME_STATE } = await import('../src/utils/gameModel');
@@ -76,8 +77,9 @@ const ok = (data: unknown) => new Response(JSON.stringify({ code: 'SUCCESS', mes
 const fail = (status: number, code: string, message: string) => new Response(JSON.stringify({ code, message, data: null }), { status });
 
 let board: ReturnType<typeof useApiRankingBoard>;
-function Probe({ tab, includeHall }: { tab: 'school' | 'dept' | 'personal'; includeHall?: boolean }) {
-  board = useApiRankingBoard(tab, 0, { includeHall });
+type Scope = { id: number; name: string; shortName: string } | null;
+function Probe({ tab, includeHall, school = null }: { tab: 'school' | 'dept' | 'personal'; includeHall?: boolean; school?: Scope }) {
+  board = useApiRankingBoard(tab, 0, { includeHall, school });
   return React.createElement(React.Fragment, null,
     React.createElement(RankingStatusNotice, { board }),
     React.createElement('ol', { 'aria-label': '순위' }, board.rows.map((row) => React.createElement('li', { key: row.key }, `${row.rank} ${row.name}${row.isMine ? ' (내 소속)' : ''}`))),
@@ -85,8 +87,8 @@ function Probe({ tab, includeHall }: { tab: 'school' | 'dept' | 'personal'; incl
   );
 }
 interface Call { path: string; auth: string | null }
-function mount(tab: 'school' | 'dept' | 'personal', { signedIn = true, includeHall = false, respond }: {
-  signedIn?: boolean; includeHall?: boolean; respond?: (url: URL, signal: AbortSignal | null | undefined) => Response | Promise<Response> | undefined;
+function mount(tab: 'school' | 'dept' | 'personal', { signedIn = true, includeHall = false, school = null, respond }: {
+  signedIn?: boolean; includeHall?: boolean; school?: Scope; respond?: (url: URL, signal: AbortSignal | null | undefined) => Response | Promise<Response> | undefined;
 } = {}) {
   const calls: Call[] = [];
   const client = createApiClient({ fetch: (async (input, init) => {
@@ -106,9 +108,10 @@ function mount(tab: 'school' | 'dept' | 'personal', { signedIn = true, includeHa
   // Aborted requests can settle after cleanup; don't leave the cache's real GC timer running in this harness.
   queryClient.setDefaultOptions({ queries: { ...queryClient.getDefaultOptions().queries, gcTime: Infinity } });
   if (signedIn) { client.session.signIn('member-a'); queryClient.setQueryData(userKeys.me, ME); }
-  const tree = (current: typeof tab) => React.createElement(ApiProvider, { client, queryClient, children: React.createElement(Probe, { tab: current, includeHall }) });
+  const tree = (current: typeof tab, scope: Scope = school) => React.createElement(ApiProvider, { client, queryClient, children: React.createElement(Probe, { tab: current, includeHall, school: scope }) });
   const view = render(tree(tab));
-  return { calls, queryClient, changeTab: (current: typeof tab) => view.rerender(tree(current)), rankingCalls: () => calls.filter((call) => call.path.includes('/rankings/')) };
+  return { calls, queryClient, changeTab: (current: typeof tab) => view.rerender(tree(current)),
+    changeSchool: (scope: Scope) => view.rerender(tree(tab, scope)), rankingCalls: () => calls.filter((call) => call.path.includes('/rankings/')) };
 }
 const listed = () => screen.getAllByRole('listitem').map((item) => item.textContent);
 
@@ -135,9 +138,10 @@ function mountSchoolMenu({ own, target, signedIn = true, enabled = true, isMine 
   }) as typeof fetch });
   const queryClient = createQueryClient(); clients.push(queryClient);
   if (signedIn) { client.session.signIn('member-a'); queryClient.setQueryData(userKeys.me, ME); }
-  render(React.createElement(ApiProvider, { client, queryClient, children: React.createElement(RankingSchoolMenu, {
-    source: 'api', school: { id: isMine ? 1 : 4, name: '대상 학교', score: 1234, isMine }, allianceActionsEnabled: enabled,
-    onVisitSchool: (id) => visits.push(id), close: () => {},
+  const anchor = document.createElement('button'); document.body.appendChild(anchor);
+  render(React.createElement(ApiProvider, { client, queryClient, children: React.createElement(SchoolActionDropdown, {
+    open: true, anchorEl: anchor, source: 'api', school: { id: isMine ? 1 : 4, name: '대상 학교', score: 1234, isMine }, allianceActionsEnabled: enabled,
+    onVisitSchool: (id: number) => visits.push(id), onClose: () => {},
   }) }));
   return { reads, writes, visits };
 }
@@ -186,7 +190,7 @@ for (const direction of ['invite', 'apply'] as const) {
   test(`학교 메뉴 ${direction}: 학교 조회 후 확인을 거쳐 한 번만 전송한다`, async () => {
     const invite = direction === 'invite';
     const f = mountSchoolMenu({ own: invite ? JOINABLE : null, target: invite ? null : JOINABLE });
-    const menu = screen.getByRole('dialog', { name: '대상 학교' });
+    const menu = screen.getByRole('region', { name: '대상 학교 학교 메뉴' });
     const label = invite ? '연합 초대' : '연합 가입 신청';
     await waitFor(() => assert.equal(within(menu).getByRole<HTMLButtonElement>('button', { name: label }).disabled, false));
     const action = within(menu).getByRole<HTMLButtonElement>('button', { name: label });
@@ -263,7 +267,7 @@ for (const variant of ['signed-out', 'own-school', 'not-deployed'] as const) {
     if (variant === 'signed-out') screen.getByText('연합 기능을 이용하려면 로그인해 주세요.');
     assert.equal(screen.getByRole<HTMLButtonElement>('button', { name: '연합 초대' }).disabled, true);
     assert.equal(screen.getByRole<HTMLButtonElement>('button', { name: '연합 가입 신청' }).disabled, true);
-    fireEvent.click(screen.getByRole('button', { name: '캠퍼스로 이동' }));
+    fireEvent.click(screen.getByRole('button', { name: '캠퍼스 방문' }));
     assert.deepEqual(f.visits, [isMine ? 1 : 4]);
     assert.deepEqual(f.reads, []);
     assert.deepEqual(f.writes, []);
@@ -282,9 +286,10 @@ test('목업 PC·모바일 순위에서 시상대·일반 목록·내 학교만 
     for (const index of [0, 1, 2, 3, buttons.length - 1]) {
       const title = buttons[index].getAttribute('aria-label')?.replace(/ 학교 메뉴$/, '');
       fireEvent.click(buttons[index]);
-      const menu = screen.getByRole('dialog', { name: title });
+      const menu = screen.getByRole('region', { name: `${title} 학교 메뉴` });
+      assert.equal(menu.hasAttribute(index === 3 ? 'data-school-action-accordion' : 'data-school-action-dropdown'), true);
       assert.equal(within(menu).getByRole<HTMLButtonElement>('button', { name: '연합 초대' }).disabled, true);
-      fireEvent.click(within(menu).getByRole('button', { name: '캠퍼스로 이동' }));
+      fireEvent.click(within(menu).getByRole('button', { name: '캠퍼스 방문' }));
     }
     assert.equal(visits.length, 5);
     fireEvent.click(screen.getByRole('button', { name: '교내 학과' }));
@@ -293,6 +298,55 @@ test('목업 PC·모바일 순위에서 시상대·일반 목록·내 학교만 
     assertAbsent(screen.queryByRole('button', { name: /학교 메뉴$/ }));
     cleanup();
   }
+});
+
+test('PC·모바일 단일 아코디언, 드롭다운 상호 배타와 Escape 포커스', () => {
+  for (const variant of ['desktop', 'phone'] as const) {
+    const props = { currentSchoolScore: 0, onVisitSchool: () => {} };
+    render(React.createElement(MockGameProvider, null,
+      variant === 'desktop' ? React.createElement(RankingsView, { ...props, desktopPanel: true })
+        : React.createElement(RankingScreenPhone, { ...props, onNavigateTab: () => {} })));
+    const buttons = screen.getAllByRole('button', { name: /학교 메뉴$/ });
+    const [podium, fourth, fifth] = [buttons[0], buttons[3], buttons[4]];
+    fireEvent.click(fourth); assert.equal(fourth.getAttribute('aria-expanded'), 'true');
+    assert.equal(document.querySelectorAll('[data-school-action-accordion]').length, 1);
+    fireEvent.click(fifth); assert.equal(fourth.getAttribute('aria-expanded'), 'false'); assert.equal(fifth.getAttribute('aria-expanded'), 'true');
+    fireEvent.click(fifth); assertAbsent(document.querySelector('[data-school-action-accordion]'));
+    fireEvent.click(podium); assert.equal(document.querySelectorAll('[data-school-action-dropdown]').length, 1);
+    fireEvent.click(fourth); assertAbsent(document.querySelector('[data-school-action-dropdown]'));
+    assert.equal(document.querySelectorAll('[data-school-action-accordion]').length, 1);
+    fireEvent.click(podium); assertAbsent(document.querySelector('[data-school-action-accordion]'));
+    fireEvent.click(fourth);
+    const panel = document.querySelector('[data-school-action-accordion]')!;
+    fireEvent.keyDown(panel, { key: 'Escape' }); assertAbsent(document.querySelector('[data-school-action-accordion]'));
+    assertSameNode(document.activeElement, fourth);
+    cleanup();
+  }
+});
+
+test('닫힌 순위 아코디언은 연합을 조회하지 않고 펼친 학교만 조회한다', async () => {
+  const reads: string[] = [];
+  const client = createApiClient({ fetch: (async input => {
+    const path = new URL(String(input), 'http://localhost').pathname;
+    if (path.endsWith('/alliance')) { reads.push(path); return ok(null); }
+    if (path.endsWith('/users/me')) return ok(ME);
+    throw new Error(`Unexpected path: ${path}`);
+  }) as typeof fetch });
+  const queryClient = createQueryClient(); clients.push(queryClient);
+  client.session.signIn('member-a'); queryClient.setQueryData(userKeys.me, ME);
+  function Probe() {
+    const [open, setOpen] = React.useState(false);
+    return React.createElement(React.Fragment, null,
+      React.createElement('button', { onClick: () => setOpen(!open) }, '사등대 학교 메뉴'),
+      open && React.createElement(RankingSchoolAccordionPanel, { id: 'panel', school: { id: 30, name: '사등대', score: 600, isMine: false },
+        source: 'api', onVisitSchool: () => {}, allianceActionsEnabled: true, onClose: () => setOpen(false) }));
+  }
+  render(React.createElement(ApiProvider, { client, queryClient, children: React.createElement(Probe) }));
+  const fourth = screen.getByRole('button', { name: '사등대 학교 메뉴' });
+  assert.equal(reads.length, 0);
+  fireEvent.click(fourth);
+  await waitFor(() => assert.deepEqual([...reads].sort(), ['/api/v1/universities/1/alliance', '/api/v1/universities/30/alliance']));
+  assert.equal(reads.some(path => path.includes('/31/')), false);
 });
 
 test('명예의 전당은 실제 순위로 그룹화하고 현재 명패의 ID를 갱신 후에도 유지한다', () => {
@@ -411,17 +465,17 @@ test('학교나 사용자가 바뀌면 이전 조회 범위의 추가 페이지�
 test('학교 메뉴의 점수는 연 시점에 고정되고 다시 열면 새 점수를 표시한다', () => {
   const row = toApiRows('school', SCHOOL_PAGES, ME)[0];
   function SnapshotProbe({ score }: { score: number }) {
-    const [selected, setSelected] = React.useState<import('../src/components/RankingSchoolMenu').RankingSchool | null>(null);
+    const [selected, setSelected] = React.useState<{ school: import('../src/components/RankingSchoolMenu').RankingSchool; anchor: HTMLElement } | null>(null);
     return React.createElement(React.Fragment, null,
-      React.createElement(RankingSchoolTrigger, { row: { ...row, score }, open: setSelected, className: '', children: row.name }),
-      selected && React.createElement(RankingSchoolMenu, { school: selected, source: 'mock', close: () => setSelected(null) }));
+      React.createElement(RankingSchoolTrigger, { row: { ...row, score }, open: (school, anchor) => setSelected({ school, anchor }), className: '', children: row.name }),
+      selected && React.createElement(SchoolActionDropdown, { open: true, anchorEl: selected.anchor, school: selected.school, source: 'mock', onClose: () => setSelected(null) }));
   }
   const view = render(React.createElement(SnapshotProbe, { score: 0 }));
   fireEvent.click(screen.getByRole('button', { name: '서버1등대 학교 메뉴' }));
   screen.getByText('0점');
   view.rerender(React.createElement(SnapshotProbe, { score: 1234567 }));
   screen.getByText('0점');
-  fireEvent.click(screen.getByRole('button', { name: '닫기' }));
+  fireEvent.keyDown(document, { key: 'Escape' });
   fireEvent.click(screen.getByRole('button', { name: '서버1등대 학교 메뉴' }));
   screen.getByText('1,234,567점');
 });
@@ -464,6 +518,48 @@ test('학과·개인 순위는 내 학교 ID로 조회하고 내 학과·본인 
   assert.equal(board.mine?.subtitle, '한양대학교 · 컴퓨터소프트웨어학부');
   assert.deepEqual([board.rows[0].change, board.mine?.change], [null, '▲4']);
   assert.match(personal.rankingCalls()[0].path, /^\/api\/v1\/rankings\/universities\/1\/users\?page=0/);
+});
+
+const VISITED = { id: 4, name: '서버1등대학교', shortName: '서버1등대' };
+const VISITED_DEPT_PAGE: DepartmentRankingPage = {
+  items: [{ rank: 1, departmentId: 40, name: '방문학과', logoUrl: null, totalScore: 90, rankChange: null }],
+  page: 0, size: RANKING_PAGE_SIZE, totalCount: 1, hasNext: false, myDepartment: null,
+};
+const VISITED_USER_PAGE: UserRankingPage = {
+  items: [{ rank: 1, userId: 400, nickname: '방문학생', profileImageUrl: null, department: { id: 40, name: '방문학과' }, contribScore: 80, rankChange: null }],
+  page: 0, size: RANKING_PAGE_SIZE, totalCount: 1, hasNext: false, me: null,
+};
+const visitedResponse = (url: URL) => url.pathname.endsWith('/rankings/universities/4/departments') ? ok(VISITED_DEPT_PAGE)
+  : url.pathname.endsWith('/rankings/universities/4/users') ? ok(VISITED_USER_PAGE) : undefined;
+
+test('방문 중이면 학과·개인 순위는 방문 학교 ID로 조회하고 내 행을 붙이지 않는다', async () => {
+  const dept = mount('dept', { school: VISITED, respond: visitedResponse });
+  await waitFor(() => assert.equal(board.status, 'ready'));
+  assert.deepEqual(listed(), ['1 방문학과']);
+  assert.match(dept.rankingCalls()[0].path, /^\/api\/v1\/rankings\/universities\/4\/departments\?page=0/);
+  assert.equal(board.rows[0].subtitle, '서버1등대학교');
+  assert.equal(board.mine, null);
+  assertAbsent(screen.queryByRole('status', { name: '내 순위' }));
+
+  // Back on my campus: the same board goes back to my school.
+  dept.changeSchool(null);
+  await waitFor(() => assert.deepEqual(listed(), ['1 컴퓨터소프트웨어학부 (내 소속)', '2 서버학과']));
+  assert.match(dept.rankingCalls().at(-1)!.path, /^\/api\/v1\/rankings\/universities\/1\/departments\?page=0/);
+  cleanup();
+
+  const personal = mount('personal', { school: VISITED, respond: visitedResponse });
+  await waitFor(() => assert.equal(board.status, 'ready'));
+  assert.deepEqual(listed(), ['1 방문학생']);
+  assert.equal(board.rows[0].subtitle, '서버1등대학교 · 방문학과');
+  assert.equal(board.mine, null);
+  assert.match(personal.rankingCalls()[0].path, /^\/api\/v1\/rankings\/universities\/4\/users\?page=0/);
+});
+
+test('로그인하지 않아도 방문 학교의 학과·개인 순위는 익명으로 보인다', async () => {
+  const guest = mount('personal', { signedIn: false, school: VISITED, respond: visitedResponse });
+  await waitFor(() => assert.equal(board.status, 'ready'));
+  assert.deepEqual(listed(), ['1 방문학생']);
+  assert.equal(guest.rankingCalls()[0].auth, null);
 });
 
 test('로그인 전에는 학교 순위만 익명으로 조회하고 학과·개인 탭은 안내만 보인다', async () => {

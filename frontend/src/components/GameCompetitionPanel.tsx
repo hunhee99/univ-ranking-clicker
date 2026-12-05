@@ -3,8 +3,9 @@ import type { SchoolId } from '../data/schoolIds';
 import type { AllianceNavigation } from './ApiAllianceScreenPhone';
 import { GameAllianceFlow, type AllianceScreen } from './GameAllianceFlow';
 import { GamePanelTabs } from './GamePanelTabs';
-import { MapScreenPhone, type MapContext } from './MapScreenPhone';
+import { INITIAL_MAP_CONTEXT, MapScreenPhone, type MapContext } from './MapScreenPhone';
 import { MockLoadGate } from './MockLoadGate';
+import type { RankingSchoolScope } from '../hooks/useRankingBoard';
 import { RankingsView } from './RankingsView';
 
 const tabs = [
@@ -22,11 +23,13 @@ interface Props {
   onVisit: (schoolId: SchoolId) => void;
   visitBlocked?: string;
   schoolScore: number;
+  /** The visited school, whose 학과·개인 rankings the 순위 tab shows. */
+  rankingSchool?: RankingSchoolScope | null;
   onGoToLogin: () => void;
   allianceNavigation?: AllianceNavigation;
 }
 
-export function GameCompetitionPanel({ tab, onTabChange, mapContext, onMapContextChange, onVisit, visitBlocked, schoolScore, onGoToLogin, allianceNavigation }: Props) {
+export function GameCompetitionPanel({ tab, onTabChange, mapContext, onMapContextChange, onVisit, visitBlocked, schoolScore, rankingSchool, onGoToLogin, allianceNavigation }: Props) {
   const [allianceScreen, setAllianceScreen] = useState<AllianceScreen>('current_alliance');
 
   return <>
@@ -35,14 +38,15 @@ export function GameCompetitionPanel({ tab, onTabChange, mapContext, onMapContex
       {(active, openAndFocus) => {
         switch (active) {
           case 'map': return <MockLoadGate name="학교 지도" variant="panel">
-            <MapScreenPhone context={mapContext} onContextChange={onMapContextChange} panel={{ onVisit, visitBlocked }} />
+            <MapScreenPhone context={mapContext} onContextChange={onMapContextChange} panel={{ onVisit, visitBlocked }} onGoToLogin={onGoToLogin} />
           </MockLoadGate>;
           case 'rankings': return <MockLoadGate name="순위" variant="panel">
-            <RankingsView currentSchoolScore={schoolScore} desktopPanel onVisitSchool={onVisit}
+            <RankingsView currentSchoolScore={schoolScore} school={rankingSchool} desktopPanel onVisitSchool={onVisit}
               visitBlocked={visitBlocked} onGoToLogin={onGoToLogin} />
           </MockLoadGate>;
           case 'alliance': return <GameAllianceFlow embedded screen={allianceScreen} onScreenChange={setAllianceScreen}
-            onBack={() => openAndFocus('map')} onGoToLogin={onGoToLogin} navigation={allianceNavigation} />;
+            onBack={() => openAndFocus('map')} onGoToLogin={onGoToLogin} navigation={allianceNavigation}
+            onShowSchoolOnMap={(schoolId) => { onMapContextChange({ ...INITIAL_MAP_CONTEXT, focusSchoolId: schoolId }); openAndFocus('map'); }} />;
         }
       }}
     </GamePanelTabs>

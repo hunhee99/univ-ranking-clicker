@@ -95,6 +95,7 @@ type OtherView = AllianceScreen | 'ranking_screens' | 'our_guestbook_screens' | 
   | 'support_guest' | 'my_info' | 'purchase_history' | 'credit_charge' | 'payment_result' | 'payment_history' | 'credit_history' | 'member_support' | 'nickname' | 'password' | 'withdrawal' | 'admin';
 type GameView = ({ mode: 'visiting'; schoolId: SchoolId }
   | { mode: 'shop'; schoolId: SchoolId | null } // Retain the campus under the shop, irrespective of viewport.
+  | { mode: 'ranking'; schoolId: SchoolId | null } // From a visit: the 학과·개인 boards keep showing the visited school.
   | { mode: OtherView; schoolId: null }) & { focusCenter?: boolean; allianceEntry?: AllianceEntry; openShopOnArrival?: boolean };
 
 const useActivitySource = selectByMode<(myUniversityId: number | null) => UniversityActivitySource | null>({
@@ -149,6 +150,8 @@ function AppContent() {
     ? `device-full-with-profile min-h-dvh bg-[#f1f5f9]${serviceChrome ? ' device-full-with-profile--service' : ''}`
     : 'game-backdrop';
   const visit = useVisitSchool(visitSchoolId);
+  const rankingSchool = visitSchoolId !== null && visit.status === 'ready' && visit.school && !visit.isMyUniversity
+    ? { id: visit.school.id, name: visit.school.name, shortName: visit.school.shortName } : null;
   const viewWrap = shellVariant === 'full' ? 'game-compact-view w-full flex flex-col' : 'w-full flex flex-col items-center py-2 animate-fadeIn';
   const game = useMockGame();
   const campusClicks = useCampusClicks();
@@ -234,6 +237,11 @@ function AppContent() {
     setIsVisitGuestbookOpen(false);
     setViewMode('single_map');
   };
+  // 가입 신청 → applicant school name: the whole-country map with that school selected
+  const showSchoolOnMap = (schoolId: SchoolId) => {
+    setMapContext({ ...INITIAL_MAP_CONTEXT, focusSchoolId: schoolId });
+    goToMap();
+  };
   const openShop = () => {
     if (API_MODE === 'api') { setShopOpen(true); return; }
     if (viewMode === 'shop') return;
@@ -269,7 +277,7 @@ function AppContent() {
     else if (tab === 'map') goToMap();
     else if (tab === 'rankings') {
       if (wideCampus) setCompetitionTab('rankings');
-      else setViewMode('ranking');
+      else setView({ mode: 'ranking', schoolId: visitSchoolId });
     }
     else if (tab === 'shop') openShop();
   };
@@ -694,7 +702,7 @@ function AppContent() {
           right={<GameCompetitionPanel tab={competition.tab} onTabChange={setCompetitionTab}
             allianceNavigation={competition.allianceEntry && { entry: competition.allianceEntry, onArrive: () => setCompetitionTab('alliance') }}
             mapContext={mapContext} onMapContextChange={setMapContext} schoolScore={schoolScore} visitBlocked={visitBlocked}
-            onVisit={openSchool} onGoToLogin={() => setViewMode('login')} />}
+            rankingSchool={rankingSchool} onVisit={openSchool} onGoToLogin={() => setViewMode('login')} />}
         >
         {viewMode === 'ranking_screens' ? (
           <TwoPhoneRankingComparison
@@ -792,6 +800,7 @@ function AppContent() {
               <MapScreenPhone
                 collapsibleChrome
                 visitBlocked={visitBlocked}
+                onGoToLogin={() => setViewMode('login')}
                 context={mapContext}
                 onContextChange={setMapContext}
                 onSelectSchool={openSchool}
@@ -839,7 +848,7 @@ function AppContent() {
           <div className={viewWrap}>
             <MockLoadGate key="ranking" name="순위" onBack={goToMySchool}>
               <RankingScreenPhone
-                currentSchoolScore={schoolScore} onVisitSchool={openSchool} visitBlocked={visitBlocked}
+                currentSchoolScore={schoolScore} school={rankingSchool} onVisitSchool={openSchool} visitBlocked={visitBlocked}
                 onGoToLogin={() => setViewMode('login')}
                 onNavigateTab={(tab) => {
                   if (tab === 'campus') {
@@ -856,7 +865,7 @@ function AppContent() {
           </div>
         ) : viewMode === 'alliance_apply' || viewMode === 'current_alliance' || viewMode === 'battle_apply' || viewMode === 'battle_status' ? (
           <div className={viewWrap}>
-            <GameAllianceFlow screen={viewMode} onScreenChange={setViewMode} onNavigateTab={navigateTab}
+            <GameAllianceFlow screen={viewMode} onScreenChange={setViewMode} onNavigateTab={navigateTab} onShowSchoolOnMap={showSchoolOnMap}
               navigation={view.allianceEntry && { entry: view.allianceEntry, onArrive: () => setViewMode(viewMode) }}
               onBack={() => setViewMode('gameplay')} onGoToLogin={() => setViewMode('login')} />
           </div>
