@@ -374,13 +374,16 @@ def pin_metrics(area):
         const elements = [...pins, ...ranks, ...names.filter(visible)];
         const boxes = elements.map(node => node.getBoundingClientRect());
         const intersects = (a, b) => a.left < b.right - .1 && a.right > b.left + .1 && a.top < b.bottom - .1 && a.bottom > b.top + .1;
-        const overlap = boxes.some((box, index) => boxes.slice(index + 1).some(other => intersects(box, other))
-            || clusters.some(cluster => intersects(box, cluster.getBoundingClientRect())));
+        const collisions = elements.flatMap((node, index) => [
+            ...elements.slice(index + 1).filter(other => intersects(boxes[index], other.getBoundingClientRect())),
+            ...clusters.filter(other => intersects(boxes[index], other.getBoundingClientRect())),
+        ].map(other => ({first: node.outerHTML.slice(0, 180), second: other.outerHTML.slice(0, 180), firstBox: boxes[index].toJSON(), secondBox: other.getBoundingClientRect().toJSON()})));
+        const overlap = collisions.length > 0;
         const clipped = boxes.some(box => box.left < frame.left || box.top < frame.top || box.right > frame.right || box.bottom > frame.bottom);
         const sized = pins.every(pin => pin.getBoundingClientRect().width >= (pin.hasAttribute('data-top-rank') ? 31.9 : 27.9))
             && [...names.filter(visible), ...ranks].every(node => parseFloat(getComputedStyle(node).fontSize) >= 12);
         const priorities = names.filter(name => name.dataset.priority === 'true');
-        return {total: pins.length, ranked: ranks.length, labels: names.filter(visible).length, overlap, clipped,
+        return {total: pins.length, ranked: ranks.length, labels: names.filter(visible).length, overlap, collisions, clipped,
             passed: !overlap && !clipped && sized && [...pins, ...ranks, ...priorities].every(visible)};
     }''')
 
@@ -492,8 +495,9 @@ def mock_case(browser, args, width, height, dpr):
         page.evaluate('async () => { await document.fonts.ready; }')
         fonts = {
             'brand': page.get_by_role('button', name='대대대 내 캠퍼스').evaluate('e => getComputedStyle(e).fontFamily'),
-            'heading': panel.get_by_role('heading', name='전국 경쟁', exact=True).evaluate('e => getComputedStyle(e).fontFamily'),
+            'heading': panel.get_by_test_id('competition-panel-header').evaluate('e => getComputedStyle(e).fontFamily'),
             'campusHud': page.locator('.game-campus-score').evaluate('e => getComputedStyle(e).fontFamily'),
+            'schoolSummaryScore': page.get_by_test_id('school-summary-score').evaluate('e => getComputedStyle(e).fontFamily'),
             'rankScore': panel.locator('.game-map-pin-rank span').first.evaluate('e => getComputedStyle(e).fontFamily'),
             'list': panel.get_by_role('region', name='학교 목록').evaluate('e => getComputedStyle(e).fontFamily'),
             'search': panel.get_by_role('textbox', name='학교 검색').evaluate('e => getComputedStyle(e).fontFamily'),
@@ -501,7 +505,8 @@ def mock_case(browser, args, width, height, dpr):
                 .map(({weight, status}) => ({weight, status}))'''),
         }
         fonts['consistent'] = all(fonts[key].split(',')[0].strip('\'" ') == 'Maplestory'
-                                  for key in ('brand', 'heading', 'campusHud', 'rankScore', 'list', 'search')) \
+                                  for key in ('brand', 'heading', 'rankScore', 'list', 'search')) \
+            and all(fonts[key].split(',')[0].strip('\'" ') == 'Press Start 2P' for key in ('campusHud', 'schoolSummaryScore')) \
             and any(face['status'] == 'loaded' for face in fonts['faces'])
         menus = menu_metrics(page.locator('.game-panel-tabs button, .game-center-nav button'))
         assert len(menus) == 8

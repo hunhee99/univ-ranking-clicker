@@ -1,10 +1,13 @@
 """Exercise the service map picker and its directional motion using fixed API responses."""
 
 import argparse
+import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
+
+LAYERS = json.loads((Path(__file__).resolve().parents[2] / 'src/assets/images/map/layers.json').read_text())
 
 PROFILE = {'id': 501, 'nickname': '검증 학생', 'email': 'student@example.test', 'role': 'USER', 'status': 'ACTIVE',
            'profileImageUrl': None, 'university': {'id': 8, 'name': '한양대학교', 'logoUrl': None},
@@ -50,13 +53,15 @@ def check_bubble_labels(area):
         return fits ? [] : [{text: label.textContent, fontSize, box: box.toJSON(), content: text.toJSON()}];
     })''')
     assert not failures, failures
-    assert area.evaluate('''area => {
+    geometry = area.evaluate('''area => {
         const jeju = area.querySelector('[data-cluster-region="제주"]').getBoundingClientRect();
         const hint = area.querySelector('.game-map-national-hint, .game-map-pin-caption');
-        if (!hint) return true; // Panel maps no longer show the default caption.
+        if (!hint) return {fits: true}; // Panel maps no longer show the default caption.
         const rect = hint.getBoundingClientRect();
-        return rect.left >= jeju.right || rect.bottom <= jeju.top || rect.top >= jeju.bottom;
-    }'''), 'The map hint must not cover Jeju'
+        return {fits: rect.left >= jeju.right || rect.bottom <= jeju.top || rect.top >= jeju.bottom,
+                jeju: jeju.toJSON(), hint: rect.toJSON()};
+    }''')
+    assert geometry['fits'], geometry
 
 
 def verify(page, url, touch, screenshot):
@@ -86,6 +91,11 @@ def verify(page, url, touch, screenshot):
             expect(toggle).to_be_focused()
 
     expect(area).to_have_attribute('data-region', '전체')
+    if touch:
+        expect(scope.get_by_role('region', name='지도 조작 안내')).to_have_count(0)
+        expect(area.get_by_text('지역을 눌러 대학을 확인하세요')).to_be_visible()
+        if screenshot and page.viewport_size['width'] == 360:
+            page.screenshot(path=screenshot.parent.parent / 'mobile-map.png', animations='disabled')
     expect(toggle).to_have_accessible_name('지역 선택하기')
     expect(toggle).to_have_accessible_description('현재 권역: 전체')
     expect(group).to_have_count(0)
@@ -95,25 +105,71 @@ def verify(page, url, touch, screenshot):
     closed_box = area.bounding_box()
     assert closed_box and closed_box['height'] > 0
     closed_height = closed_box['height']
+    bar_box = scope.locator('.game-map-service-list').bounding_box()
+    assert bar_box and abs(closed_box['y'] + closed_box['height'] - bar_box['y']) <= 2, (closed_box, bar_box)
+    jeju_bottom = area.evaluate('''(area, jeju) => {
+        const img = area.querySelector('img[data-map-layer-art="islands"]');
+        const r = img.getBoundingClientRect();
+        return {bottom: r.top + (jeju.y1 + 1) * r.height / img.naturalHeight, areaBottom: area.getBoundingClientRect().bottom};
+    }''', LAYERS['jeju'])
+    assert jeju_bottom['bottom'] <= jeju_bottom['areaBottom'] + 0.5, jeju_bottom
+    if touch:
+        for selector in ('.game-map-region-toggle', '.game-map-list-toggle'):
+            assert 'Maplestory' in scope.locator(selector).evaluate('el => getComputedStyle(el).fontFamily')
     activate(list_toggle)
     expect(scope.get_by_role('region', name='학교 목록')).to_be_visible()
     opened_box = area.bounding_box()
-    assert opened_box and all(abs(opened_box[key] - closed_box[key]) <= 1 for key in ('x', 'y', 'width', 'height')), 'Opening the list changed the map bounds'
+    assert opened_box and all(abs(opened_box[key] - closed_box[key]) <= 1 for key in ('x', 'y', 'width', 'height')), f'Opening the list changed the map bounds: {closed_box}, {opened_box}'
     list_page = scope.locator('.game-map-list-page')
     expect(list_page).to_be_visible()
+    if touch:
+        assert 'Maplestory' in list_page.locator('.game-map-list').evaluate('el => getComputedStyle(el).fontFamily')
+    if screenshot and touch and page.viewport_size['width'] == 360:
+        page.screenshot(path=screenshot.parent.parent / 'mobile-list-full.png', animations='disabled')
     expect(area.locator('[data-map-scene]')).to_have_count(0)
     page_box = list_page.bounding_box()
-    assert page_box and all(abs(page_box[key] - opened_box[key]) <= 1 for key in ('x', 'y', 'width', 'height')), 'List should fill the map area'
+    viewport_box = scope.locator('.game-map-service-viewport').bounding_box()
+    assert page_box and viewport_box and all(abs(page_box[key] - viewport_box[key]) <= 1 for key in ('x', 'y', 'width', 'height')), 'List should fill the viewport'
+    assert page_box['x'] <= opened_box['x'] + 1 and page_box['y'] <= opened_box['y'] + 1
+    assert page_box['x'] + page_box['width'] >= opened_box['x'] + opened_box['width'] - 1
+    assert page_box['y'] + page_box['height'] >= opened_box['y'] + opened_box['height'] - 1
+    if touch:
+        list_bar_box = scope.locator('.game-map-service-list').bounding_box()
+        assert list_bar_box and abs((page_box['y'] + page_box['height']) - list_bar_box['y']) <= 2, (page_box, list_bar_box)
+    assert list_page.evaluate('el => getComputedStyle(el).backgroundColor') == 'rgb(253, 245, 223)'
     assert list_page.locator('.game-map-list').evaluate('el => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY == "auto"')
     activate(list_toggle)
     expect(scope.get_by_role('region', name='학교 목록')).to_have_count(0)
     assert abs(area.bounding_box()['height'] - closed_height) <= 1
     page.evaluate('document.fonts.ready')
     check_bubble_labels(area)
+    def check_region_hint(first_action, first_line, second_action, second_line):
+        expect(area.get_by_text(first_line)).to_be_visible()
+        expect(area.get_by_text(second_line)).to_be_visible()
+        hint_check = area.locator('[data-map-overlay]').evaluate('''overlay => {
+            const rows = [...overlay.querySelectorAll('div.flex-col > span')].map(el => el.getBoundingClientRect());
+            const actions = [...overlay.querySelectorAll('div.flex-col > span > span')];
+            return {
+                texts: actions.map(el => el.textContent),
+                colors: actions.map(el => getComputedStyle(el).color),
+                twoLines: rows.length === 2 && rows[1].top >= rows[0].bottom - 1 && rows.every(r => r.height <= 22),
+            };
+        }''')
+        assert hint_check == {
+            'texts': [first_action, second_action],
+            'colors': ['rgb(154, 52, 18)', 'rgb(154, 52, 18)'],
+            'twoLines': True,
+        }, hint_check
+
     activate(area.get_by_role('button', name='충청 대학 28개, 충청 확대'))
     expect(area).to_have_attribute('data-region', '충청')
+    if touch:
+        check_region_hint('지역 탭', '지역 탭: 확대', '빈 곳 더블탭', '빈 곳 더블탭: 전체 지도')
     activate(area.get_by_role('button', name='대전 대학 6개, 대전 확대'))
     expect(area).to_have_attribute('data-region', '대전')
+    if touch:
+        check_region_hint('학교 탭', '학교 탭: 메뉴', '빈 곳 더블탭', '빈 곳 더블탭: 상위 지도')
+        assert 'Maplestory' in area.locator('.game-map-pin-name').first.evaluate('el => getComputedStyle(el).fontFamily')
     expect(toggle).to_have_attribute('aria-expanded', 'false')
     if not touch:
         expect(toggle).to_be_focused()
@@ -122,13 +178,18 @@ def verify(page, url, touch, screenshot):
     controls = toggle.get_attribute('aria-controls')
     expect(group).to_have_attribute('id', controls)
     expect(group.get_by_role('button')).to_have_count(10)
-    assert group.evaluate('''group => {
+    assert 'plaque-wood' in group.get_by_role('button', name='제주', exact=True).get_attribute('class')
+    assert 'plaque-parchment' in group.get_by_role('button', name='충북', exact=True).get_attribute('class')
+    if screenshot and not touch and page.viewport_size['width'] == 1440:
+        page.screenshot(path=screenshot.parent.parent / 'pc-accordion.png', animations='disabled')
+    geometry = group.evaluate('''group => {
         const row = group.parentElement.querySelector('[data-testid="map-search-box"]').parentElement.getBoundingClientRect();
         const box = group.getBoundingClientRect();
         const toggle = group.parentElement.querySelector('.game-map-region-toggle').getBoundingClientRect();
-        return box.top - row.bottom <= 6 && row.right <= innerWidth && toggle.height >= 44 &&
-            [...group.querySelectorAll('button')].every(b => b.getBoundingClientRect().right <= box.right);
+        return {gap: box.top - row.bottom, rowRight: row.right, viewport: innerWidth, toggleHeight: toggle.height,
+            overflow: [...group.querySelectorAll('button')].map(b => ({name: b.textContent, right: b.getBoundingClientRect().right - box.right})).filter(b => b.right > 0)};
     }''')
+    assert geometry['gap'] <= 6 and geometry['rowRight'] <= geometry['viewport'] and geometry['toggleHeight'] >= 44 and not geometry['overflow'], geometry
     choose('전체')
     check_bubble_labels(area)
     if screenshot:
@@ -151,8 +212,11 @@ def verify(page, url, touch, screenshot):
     expect(area).to_have_attribute('data-region', '서울')
     expect(area.get_by_role('button', name='서울대학교 전국', exact=False)).to_have_attribute('aria-pressed', 'true')
     expect(page.get_by_test_id('visit-tag')).to_have_count(0)
-    activate(scope.get_by_role('button', name='선택한 학교 서울대학교 메뉴', exact=True))
-    activate(page.get_by_role('region', name='서울대학교 학교 메뉴').get_by_role('button', name='캠퍼스 방문'))
+    menu = page.get_by_role('region', name='서울대학교 학교 메뉴')
+    expect(menu).to_be_visible()
+    if screenshot and touch and page.viewport_size['width'] == 360:
+        page.screenshot(path=screenshot.parent.parent / 'list-to-dropdown-mobile.png', animations='disabled')
+    activate(menu.get_by_role('button', name='캠퍼스 방문'))
     expect(page.get_by_test_id('visit-tag')).to_be_visible()
 
 
@@ -218,11 +282,14 @@ def verify_motion(page, url, touch):
     if not touch:
         expect(toggle).to_be_focused()
         pin = area.get_by_role('button', name='KAIST 전국', exact=False)
+        page.evaluate('document.fonts.ready')
+        page.wait_for_timeout(300)  # Let ResizeObserver settle the newly mounted pin layout.
         original_position = pin.evaluate('pin => pin.style.left + "/" + pin.style.top')
         activate(pin)
         expect(pin).to_have_attribute('aria-pressed', 'true')
         expect(scope.get_by_role('button', name='선택한 학교 KAIST 메뉴', exact=True)).to_be_visible()
-        assert pin.evaluate('pin => pin.style.left + "/" + pin.style.top') == original_position
+        selected_position = pin.evaluate('pin => pin.style.left + "/" + pin.style.top')
+        assert selected_position == original_position, (original_position, selected_position)
     search.fill('KAIST')
     # Search opens the list view. Close it before measuring map-only transitions.
     activate(scope.locator('.game-map-list-toggle'))
@@ -260,8 +327,8 @@ def verify_motion(page, url, touch):
     assert scene.evaluate(f'el => ({active_motions})(el).length') == 0
     expect(area.get_by_role('button', name='KAIST 전국', exact=False)).to_have_count(1)
     if not touch:
-        expect(area.get_by_role('button', name='KAIST 전국', exact=False)).to_have_attribute('aria-pressed', 'true')
-        expect(scope.get_by_role('button', name='선택한 학교 KAIST 메뉴', exact=True)).to_be_visible()
+        expect(area.get_by_role('button', name='KAIST 전국', exact=False)).to_have_attribute('aria-pressed', 'false')
+        expect(scope.get_by_role('button', name='선택한 학교 KAIST 메뉴', exact=True)).to_have_count(0)
 
 
 def verify_mobile_chrome_motion(page, url):
@@ -287,6 +354,7 @@ def verify_mobile_chrome_motion(page, url):
     page.wait_for_timeout(400)
     show = page.get_by_role('button', name='검색·목록 보기')
     expect(show).to_be_visible()
+    assert 'Maplestory' in show.evaluate('el => getComputedStyle(el).fontFamily')
     assert search.bounding_box()['height'] == 0
     before = show.bounding_box()
     area.locator('[data-cluster-region="제주"]').tap()
@@ -313,7 +381,7 @@ def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=args.chromium)
         try:
-            for width, height, touch in ((1440, 900, False), (1024, 720, False), (320, 740, True), (667, 375, True)):
+            for width, height, touch in ((1440, 900, False), (1024, 720, False), (320, 740, True), (360, 800, True), (667, 375, True)):
                 page = browser.new_page(viewport={'width': width, 'height': height}, has_touch=touch, reduced_motion='reduce')
                 try:
                     verify(page, args.url, touch, args.out / f'{width}x{height}.png' if args.out else None)

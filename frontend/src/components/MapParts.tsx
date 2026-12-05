@@ -35,12 +35,23 @@ export function MapLayer({ children }: { children: React.ReactNode }) {
     const area = ref.current?.parentElement;
     if (!area || typeof ResizeObserver === 'undefined') return;
     const update = () => {
-      if (area.clientWidth > 0 && area.clientHeight > 0) setScale(mapLayerFit({ width: area.clientWidth, height: area.clientHeight }).scale);
+      if (area.clientWidth > 0 && area.clientHeight > 0) {
+        // Legacy standalone national maps use a wider area than the design frame. Contain the frame
+        // there so the southern island remains visible; service and zoomed views retain cover fitting.
+        const containNational = area.dataset.region === '전체' && !area.closest('.game-map-service-viewport')
+          && !area.closest('[data-phone-shell="embedded"]');
+        setScale(containNational
+          ? Math.min(area.clientWidth / MAP_DESIGN_FRAME_PX.width, area.clientHeight / MAP_DESIGN_FRAME_PX.height)
+          : mapLayerFit({ width: area.clientWidth, height: area.clientHeight }).scale);
+      }
     };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(area);
-    return () => observer.disconnect();
+    const RegionObserver = area.ownerDocument.defaultView?.MutationObserver;
+    const regionObserver = RegionObserver ? new RegionObserver(update) : undefined;
+    regionObserver?.observe(area, { attributes: true, attributeFilter: ['data-region'] });
+    return () => { observer.disconnect(); regionObserver?.disconnect(); };
   }, []);
   return (
     <div
@@ -108,10 +119,11 @@ function MapRegionChips({ region, onRegionChange, disclosure }: {
     className={`game-map-regions min-w-0 ${disclosure ? 'game-map-regions--disclosure game-map-regions--administrative' : 'flex items-center gap-2 overflow-x-auto px-1 py-2.5 -mt-2.5 scrollbar-none'}`}>
     {items.map((item) => {
       const isActive = item === region || (!!disclosure && item === broad);
+      const inactiveStyle = disclosure && (MAP_REGIONS as readonly string[]).includes(item) ? 'plaque-wood' : 'plaque-parchment text-[#8b5327]';
       return <button type="button" key={item} aria-pressed={isActive}
         onClick={() => { soundManager.playTabSound(); onRegionChange(item); }}
         className={`pixel-plaque px-2 py-0.5 text-[9px] font-pixel font-bold whitespace-nowrap cursor-pointer transition-transform ${
-          isActive ? 'plaque-yellow' : 'plaque-parchment text-[#8b5327]'
+          isActive ? 'plaque-yellow' : inactiveStyle
         }`}>
         {item}
       </button>;

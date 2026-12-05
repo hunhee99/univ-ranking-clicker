@@ -713,19 +713,23 @@
 .school-action-confirm-submit:hover:not(:disabled) { background-color: #fde047; }
 .school-action-note { margin: 0; font-size: .6875rem; line-height: 1.35; color: #49331d; }
 .school-action-error { margin: 0; font-size: .6875rem; line-height: 1.35; color: #991b1b; font-weight: 700; }
-.game-school-summary dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .125rem .5rem; margin-block-start: .25rem; }
+.game-school-summary dl { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .375rem .5rem; margin-block-start: .25rem; }
 .game-school-summary dd { text-align: end; font-weight: 700; }
+[data-testid='competition-panel-header'] { display: flex; align-items: center; gap: .375rem; min-inline-size: 0; }
+.game-competition-alliance-link { appearance: none; background: none; border: 0; padding: 0; font: inherit; color: inherit; display: inline-flex; align-items: center; gap: .375rem; min-inline-size: 0; max-inline-size: 100%; cursor: pointer; }
+.game-competition-alliance-link:hover { text-decoration: underline; }
+.game-competition-alliance-link:focus-visible { outline: 2px solid #49331d; outline-offset: 2px; }
+.game-competition-header-muted { color: #57534e; }
 .game-panel-tabs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr) minmax(0, 1.2fr); gap: .375rem; padding: .25rem; }
 .game-panel-content:focus-visible { outline: 2px solid #49331d; outline-offset: 2px; }
 .game-panel-content { flex: 1; min-block-size: 16rem; min-inline-size: 0; overflow: auto; overscroll-behavior: contain; border: 1px solid #bd9e65; }
 .game-panel-content [data-phone-shell='embedded'] { overflow: hidden; }
 .game-compact-tabs {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(var(--compact-tab-count, 4), minmax(0, 1fr));
   flex-shrink: 0;
   gap: .25rem;
-  overflow-x: auto;
   padding: .375rem;
-  scroll-padding-inline: .375rem;
   border-block-end: 1px solid #bd9e65;
   background: #faecc7;
 }
@@ -737,7 +741,7 @@
   align-items: center;
   justify-content: center;
   gap: 1px;
-  min-inline-size: max-content;
+  min-inline-size: 0;
   min-block-size: max(44px, 2.75rem);
   padding: .1875rem .25rem .375rem;
   font-size: .75rem;
@@ -752,6 +756,9 @@
   inline-size: 1.5rem;
   block-size: 1.5rem;
 }
+.game-compact-tabs[data-compact-count='5'] .game-compact-tab { padding-inline: .125rem; font-size: .6875rem; }
+.game-compact-tabs[data-compact-count='5'] .game-compact-tab .game-nav-icon { inline-size: 1.25rem; block-size: 1.25rem; }
+.game-compact-tab-badge { position: absolute; top: 4px; right: 4px; inline-size: 8px; block-size: 8px; background: #e11d48; border: 1px solid #fff; box-shadow: 0 0 0 1px #261608; pointer-events: none; z-index: 2; }
 .game-compact-tab.plaque-yellow:active {
   box-shadow: inset 0 0 0 2px #fef08a, inset 0 0 0 4px #ca8a04, 1px 1px 0 #261608;
 }
@@ -841,9 +848,10 @@
   [data-desktop-game] :is(.game-top-bar, .game-workspace-side, .game-workspace-center) { container-type: inline-size; }
 }
 [data-desktop-game] :is(.font-press-start, .font-mono) { font-family: var(--pixel-font); font-variant-numeric: tabular-nums; }
+.game-score-digits, [data-desktop-game] .game-score-digits { font-family: 'Press Start 2P', 'Maplestory', 'Galmuri11', monospace; font-variant-numeric: tabular-nums; }
 [data-desktop-game] :is(.game-workspace-side > h2, .game-school-summary h2, .game-campus-hud h1) { font-size: var(--desktop-title); line-height: 1.25; }
 [data-desktop-game] :is(.game-workspace-action:not(.game-top-bar .game-workspace-action), .game-school-summary, .game-map-list, .game-map-preview, .game-campus-score) { font-size: var(--desktop-text); }
-[data-desktop-game] :is(.game-map-preview p, .game-brand-caption, .game-school-summary > p, .game-map-list small, [data-testid='map-search-box'] input, .game-campus-score-label) {
+[data-desktop-game] :is(.game-map-preview p, .game-brand-caption, .game-school-summary > p, .game-map-list small, [data-testid='map-search-box'] input, .game-campus-score-label, .game-school-summary-label) {
   font-size: var(--desktop-text-small);
   line-height: 1.45;
 }
@@ -867,7 +875,8 @@
 @supports (container-type: size) and (font-size: 1cqb) {
   [data-campus-stage][data-campus-ui] {
     container-type: size;
-    --campus-label-size: clamp(.75rem, min(.5rem + .7cqi, 2.8cqb), .875rem);
+    /* Shrinks with the frame so the longest level name (Lv.3 · 확장된 벽돌 교사와 숲길) stays on one line in half the width */
+    --campus-label-size: clamp(.625rem, min(4.2cqi - .125rem, 3.4cqb), .875rem);
     --campus-btn-title: clamp(.875rem, min(.625rem + 1.1cqi, 3.8cqb), 1.125rem);
     --campus-btn-meta: clamp(.75rem, min(.5625rem + .85cqi, 3.2cqb), .9375rem);
     --campus-board-w: clamp(3.75rem, min(10.5cqi, 15cqb), 5.25rem);
@@ -879,23 +888,29 @@
     --campus-sparkle-size: clamp(1rem, 2.2cqi, 1.375rem);
     --campus-board-leg-h: clamp(.625rem, 1.8cqb, .875rem);
   }
+  [data-campus-stage][data-campus-ui] .game-cps-gauge {
+    height: min(100%, clamp(4.75rem, 36cqb, 9.75rem));
+  }
 }
 [data-campus-stage][data-campus-ui] .game-campus-label {
   top: .75rem;
   font-size: var(--campus-label-size);
   line-height: 1.25;
-  padding: .25rem .5rem;
-  gap: .375rem;
+  padding: .25em .5em;
+  gap: .375em;
   max-inline-size: calc(50% - 1.25rem);
   box-shadow: 2px 2px 0 #261608;
 }
-[data-campus-stage][data-campus-ui] .game-campus-label-stack { top: .75rem; left: .75rem; max-inline-size: calc(50% - 1.25rem); }
+/* The level name is the long one (up to 19 characters), the feature at most 8: the left box gets the larger share */
+[data-campus-stage][data-campus-ui] .game-campus-label-stack { top: .75rem; left: .75rem; max-inline-size: calc(60% - 1.25rem); }
 [data-campus-stage][data-campus-ui] .game-campus-label-stack .game-campus-label { max-inline-size: 100%; }
-[data-campus-stage][data-campus-ui] .game-campus-label-feature { right: .75rem; }
-[data-campus-stage][data-campus-ui] .game-campus-label-dot { width: .5rem; height: .5rem; }
+[data-campus-stage][data-campus-ui] .game-campus-label-feature { right: .75rem; max-inline-size: calc(40% - 1.25rem); }
+[data-campus-stage][data-campus-ui] .game-campus-label-dot { width: .5em; height: .5em; }
 [data-campus-stage][data-campus-ui] .game-campus-label-text {
-  overflow-wrap: anywhere;
-  word-break: keep-all;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 [data-campus-stage][data-campus-ui] :is(.game-campus-sign-btn, .game-campus-guestbook-btn) {
   bottom: .75rem;
@@ -989,6 +1004,89 @@
   bottom: -1.375rem;
 }
 
+/* Right-side vertical 12 CPS gauge pinned inside safe bounds away from top feature badge and bottom-right controls. */
+.game-cps-gauge-slot {
+  position: absolute;
+  right: .625rem;
+  top: 2.5rem;
+  bottom: 2.5rem;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  user-select: none;
+}
+[data-campus-stage]:has(button[aria-label='넓게 보기'], button[aria-label='원래대로'], [data-testid='visit-nav-buttons']) .game-cps-gauge-slot {
+  bottom: 3.75rem;
+}
+[data-campus-stage]:has(.game-campus-sign-btn) .game-cps-gauge-slot {
+  top: 2.75rem;
+  bottom: calc(var(--campus-sign-h, 3.5rem) + 1rem);
+}
+[data-campus-stage]:has(.game-campus-sign-btn):has(button[aria-label='넓게 보기'], button[aria-label='원래대로']) .game-cps-gauge-slot {
+  bottom: 8rem;
+}
+[data-campus-stage]:has([data-testid='visit-nav-buttons']):has(button[aria-label='넓게 보기'], button[aria-label='원래대로']) .game-cps-gauge-slot {
+  top: 2.5rem;
+  bottom: 7.25rem;
+}
+.game-cps-gauge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .25rem;
+  height: min(100%, 9rem);
+}
+.game-cps-gauge-value {
+  min-width: 2.25rem;
+  padding: .1875rem .25rem;
+  border: 2px solid #261608;
+  background: #fdf5df;
+  color: #261608;
+  box-shadow: 2px 2px 0 #261608;
+  font-size: .5625rem;
+  line-height: 1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+.game-cps-gauge-track {
+  position: relative;
+  width: 1.125rem;
+  flex: 1 1 auto;
+  min-height: 2rem;
+  border: 2px solid #261608;
+  background: rgba(38, 22, 8, 0.78);
+  box-shadow: 2px 2px 0 #261608;
+  padding: 2px;
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+.game-cps-gauge-track::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: 1px;
+  background: rgba(253, 245, 223, 0.35);
+  pointer-events: none;
+}
+.game-cps-gauge-fill {
+  width: 100%;
+  min-height: 0;
+  position: relative;
+  z-index: 1;
+  box-shadow: inset 2px 0 0 rgba(255, 255, 255, 0.35), inset -2px 0 0 rgba(0, 0, 0, 0.28);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .game-cps-gauge-fill {
+    transition: height 60ms linear, background-color 60ms linear;
+  }
+}
+
 /* Detailed stats clicker breakdown: compact single line on mobile/demo, one item per line with bold numbers on PC. */
 .game-clicker-details { display: flex; flex-wrap: wrap; align-items: baseline; }
 .game-clicker-stat-num { font-weight: inherit; }
@@ -1056,8 +1154,8 @@
 }
 /* Fixed tracks: with auto tracks a tall logo's height: 100% resolves against its own height and spills out */
 .game-hall-image { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; inline-size: 2rem; block-size: 2rem; border: 2px solid #261608; color: #fff; }
-.game-hall-name { text-align: start; overflow-wrap: anywhere; font-size: .8125rem; font-weight: 800; }
-.game-hall-score { text-align: end; white-space: nowrap; font: 700 .75rem/1.2 var(--font-mono); }
+.game-hall-name { text-align: start; overflow-wrap: anywhere; font-size: .8125rem; font-weight: 800; font-family: 'Maplestory', sans-serif; letter-spacing: -0.02em; }
+.game-hall-score { display: flex; justify-content: end; align-self: center; text-align: end; white-space: nowrap; font-size: .75rem; line-height: 1.2; font-weight: 700; }
 .game-hall-score[data-wide-score] { grid-column: 2 / -1; white-space: normal; overflow-wrap: anywhere; }
 .game-hall-controls { display: flex; flex-wrap: wrap; gap: .75rem; padding: .375rem .375rem .5rem; }
 .game-hall-control { display: inline-flex; align-items: center; gap: .125rem; min-block-size: 2.75rem; padding-inline: .25rem; font-size: .6875rem; font-weight: 800; }
@@ -1091,7 +1189,7 @@
 }
 
 /* Mobile-only chrome collapses without removing the bottom navigation. */
-.game-mobile-map-search { display: grid; grid-template-rows: 1fr; flex: none; }
+.game-mobile-map-search { position: relative; z-index: 40; display: grid; grid-template-rows: 1fr; flex: none; }
 .game-mobile-map-search[data-hidden='true'] { grid-template-rows: 0fr; }
 .game-mobile-map-search-inner { min-height: 0; overflow: hidden; }
 .game-mobile-map-search[data-hidden='true'] .game-mobile-map-search-inner { opacity: 0; translate: 0 -100%; }
@@ -1099,7 +1197,10 @@
 .game-mobile-map-list-content { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 .game-mobile-map-sheet-slot[data-hidden='true'] .game-mobile-map-list-content { opacity: 0; translate: 0 100%; }
 .game-mobile-map-show { position: absolute; z-index: 50; top: .5rem; left: .5rem; min-height: 44px; display: flex; align-items: center; gap: .25rem; padding: .25rem .5rem; border: 2px solid #261608; background: #fdf5df; color: #261608; font-weight: 700; }
-@media (orientation: landscape) and (max-height: 30rem) { .game-mobile-map-show { position: fixed; top: 10rem; left: .5rem; } }
+@media (orientation: landscape) and (max-height: 30rem) {
+  .game-mobile-map-show { position: fixed; top: 10rem; left: .5rem; }
+  .game-map-national-hint { bottom: 2rem; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .game-mobile-map-search { transition: grid-template-rows 250ms ease-in-out; }
   .game-mobile-map-search-inner, .game-mobile-map-list-content { transition: opacity 250ms ease-in-out, translate 250ms ease-in-out; }
@@ -1252,7 +1353,7 @@
 }
 .game-map-pin-name, .game-map-pin-rank { position: absolute; inline-size: max-content; white-space: nowrap; }
 .game-map-pin-name[data-priority='true'] { background: #fef08a; }
-.game-map-pin-rank { display: flex; align-items: center; gap: .1875rem; padding: 0 .1875rem; letter-spacing: -.02em; background: #261608; color: #fff4cf; border-color: #facc15; }
+.game-map-pin-rank { display: flex; align-items: center; gap: .125rem; padding: 0 .125rem; letter-spacing: -.08em; background: #261608; color: #fff4cf; border-color: #facc15; }
 .game-map-pin-rank strong { color: #facc15; }
 .game-map-pin-lines { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; stroke: #261608; stroke-width: 1.5; }
 .game-map-pin-caption {
@@ -1406,6 +1507,16 @@
   width: min(36rem, calc(100% - 32px));
   height: min(90dvh, 48rem);
 }
+.bottom-sheet-dialog--auto {
+  width: min(32rem, calc(100% - 32px));
+  height: fit-content;
+  max-height: min(90dvh, 48rem);
+}
+.bottom-sheet-dialog--wide {
+  width: min(48rem, calc(100% - 32px));
+  height: fit-content;
+  max-height: min(90dvh, 52rem);
+}
 .bottom-sheet-dialog[open] { display: flex; flex-direction: column; }
 .bottom-sheet-dialog::backdrop { background: rgb(26 15 5 / 75%); }
 /* API purchase modal: native focus containment/Escape; no root scroll locking or manual focus trap. */
@@ -1414,6 +1525,10 @@
 .item-purchase-dialog::backdrop { background: rgb(26 15 5 / 75%); overflow: hidden; overscroll-behavior: contain; }
 /* At extremely short heights, allow the whole sheet body to scroll too. */
 .bottom-sheet-dialog > div > div { min-height: 240px; }
+.bottom-sheet-dialog--auto > div > div,
+.bottom-sheet-dialog--wide > div > div {
+  min-height: 0;
+}
 
 /* 긴 텍스트 왕복 표시(MarqueeText): 넘칠 때만 양 끝 페이드 + 좌우 왕복. */
 .marquee-box { display: block; min-width: 0; overflow: hidden; white-space: nowrap; }
@@ -1526,7 +1641,7 @@
     .campus-score-reserve::before { content: attr(data-score-sample); }
     .campus-score-reserve::after {
       content: '점';
-      font-family: var(--pixel-font);
+      font-family: 'Maplestory', sans-serif;
       font-size: 10px;
       font-weight: 700;
       letter-spacing: -0.02em;
@@ -1538,12 +1653,15 @@
 @media (prefers-reduced-motion: reduce) { .campus-progress-fill { transition: none; } }
 
 /* Service map: the list replaces the map content without changing the viewport size. */
-.game-map-service-viewport { position: relative; flex: 1 0 auto; }
+.game-map-frame { font-family: var(--pixel-font); }
+.game-map-frame .font-mono { font-family: var(--pixel-font); font-variant-numeric: tabular-nums; }
+.game-map-service-viewport { position: relative; flex: 1 1 0; min-block-size: 0; max-block-size: none; inline-size: 100%; background: #61c5fa; }
+.game-map-service-viewport > .game-map-list-page { position: absolute; inset: 0; z-index: 30; background: #fdf5df; }
 .game-map-service-viewport > .game-map-panel-area { inline-size: min(100cqw, 100cqh * 392 / 530); }
 .game-map-service-list { flex: none; min-inline-size: 0; background: #fdf5df; border-top: 2px solid #261608; }
 .game-map-service-list[data-hidden='true'] { display: none; }
 .game-map-service-list [hidden] { display: none; }
-.game-map-list-toggle { display: flex; justify-content: space-between; align-items: center; gap: .5rem; width: 100%; min-height: 36px; padding: .25rem .5rem; font-weight: 700; color: #261608; background: #faecc7; cursor: pointer; }
+.game-map-list-toggle { display: flex; justify-content: space-between; align-items: center; gap: .5rem; width: 100%; min-height: 36px; padding: .25rem .5rem; font-size: 12px; font-weight: 700; white-space: nowrap; color: #261608; background: #faecc7; cursor: pointer; }
 .game-map-list-page { block-size: 100%; inline-size: 100%; min-block-size: 0; background: #fdf5df; }
 .game-map-list-page[hidden] { display: none; }
 .game-map-list-page .game-map-list { block-size: 100%; max-block-size: none; min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; }
@@ -1552,7 +1670,7 @@
 [data-desktop-game] .game-map-action-bar .game-map-menu-trigger, [data-desktop-game] .game-map-clear-selection { min-inline-size: max(44px, 2.75rem); min-block-size: max(44px, 2.75rem); }
 .game-map-action-bar .game-map-menu-trigger:hover, .game-map-clear-selection:hover { background: #fef08a; }
 .game-map-action-bar .game-map-menu-trigger[aria-expanded='true'] { background: #fde9aa; }
-.game-map-service-action > .game-map-action-bar { min-block-size: 4.5rem; display: flex; flex-direction: column; justify-content: center; }
+.game-map-service-action > .game-map-action-bar { min-block-size: 6rem; display: flex; flex-direction: column; justify-content: center; }
 
 /* Leave space above the national region bubble for its decorative medals. */
 [data-has-top3="true"] .game-map-own-tag { margin-bottom: 1.5rem; }
@@ -1561,7 +1679,7 @@
 .game-map-service-search { position: relative; }
 .game-map-service-search > .game-map-regions.game-map-regions--administrative,
 [data-desktop-game] .game-map-service-search > .game-map-regions.game-map-regions--administrative {
-  position: absolute; inset: 100% 0 auto; z-index: 45; margin: 0;
+  position: absolute; inset: calc(100% - 2px) 0 auto; z-index: 45; margin: 0;
   background: #fdf5df; border: 2px solid #261608; box-shadow: 0 3px #261608;
   max-block-size: min(45vh, 14rem); overflow-y: auto;
 }
